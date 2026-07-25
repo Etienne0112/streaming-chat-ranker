@@ -14,15 +14,21 @@ public sealed class OverlayServer : IAsyncDisposable
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    private readonly Func<DashboardSnapshot> _snapshotProvider;
+    private readonly Func<OverlaySnapshot> _snapshotProvider;
+    private readonly string _bossAssetDirectory;
     private readonly string _overlayHtml;
+    private readonly object _clientGate = new();
+    private readonly HashSet<Task> _activeClients = [];
     private readonly CancellationTokenSource _cancellation = new();
     private TcpListener? _listener;
     private Task? _acceptTask;
 
-    public OverlayServer(Func<DashboardSnapshot> snapshotProvider)
+    public OverlayServer(Func<OverlaySnapshot> snapshotProvider, string bossAssetDirectory)
     {
         _snapshotProvider = snapshotProvider ?? throw new ArgumentNullException(nameof(snapshotProvider));
+        ArgumentException.ThrowIfNullOrWhiteSpace(bossAssetDirectory);
+        _bossAssetDirectory = Path.GetFullPath(bossAssetDirectory);
+        Directory.CreateDirectory(_bossAssetDirectory);
         _overlayHtml = LoadEmbeddedOverlay();
     }
 
@@ -64,7 +70,13 @@ public sealed class OverlayServer : IAsyncDisposable
             try
             {
                 var client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
-                _ = HandleClientAsync(client, cancellationToken);
+                var clientTask = HandleClientAsync(client, cancellationToken);
+                lock (_clientGate)
+                {
+                    _activeClients.Add(clientTask);
+                }
+
+                _ = ObserveClientAsync(clientTask);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -73,6 +85,33 @@ public sealed class OverlayServer : IAsyncDisposable
             catch (ObjectDisposedException)
             {
                 break;
+            }
+        }
+    }
+
+    private async Task ObserveClientAsync(Task clientTask)
+    {
+        try
+        {
+            await clientTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+            // Expected while the local server is stopping.
+        }
+        catch (IOException)
+        {
+            // OBS or a browser closed the local connection.
+        }
+        catch (Exception)
+        {
+            // A malformed local request must not stop the overlay listener.
+        }
+        finally
+        {
+            lock (_clientGate)
+            {
+                _activeClients.Remove(clientTask);
             }
         }
     }
@@ -116,6 +155,13 @@ public sealed class OverlayServer : IAsyncDisposable
             }
 
             var path = parts[1].Split('?', 2)[0];
+            if (path.StartsWith("/boss-assets/", StringComparison.Ordinal))
+            {
+                await ServeBossAssetAsync(stream, path["/boss-assets/".Length..], cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
             switch (path)
             {
                 case "/":
@@ -144,6 +190,62 @@ public sealed class OverlayServer : IAsyncDisposable
         }
     }
 
+    private async Task ServeBossAssetAsync(
+        Stream stream,
+        string encodedFileName,
+        CancellationToken cancellationToken)
+    {
+        string requestedName;
+        try
+        {
+            requestedName = Uri.UnescapeDataString(encodedFileName);
+        }
+        catch (UriFormatException)
+        {
+            await WriteResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", "not found",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var safeName = Path.GetFileName(requestedName);
+        if (string.IsNullOrWhiteSpace(safeName) ||
+            !string.Equals(requestedName, safeName, StringComparison.Ordinal))
+        {
+            await WriteResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", "not found",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var fullPath = Path.GetFullPath(Path.Combine(_bossAssetDirectory, safeName));
+        if (!fullPath.StartsWith(_bossAssetDirectory + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(fullPath))
+        {
+            await WriteResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", "not found",
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var contentType = Path.GetExtension(safeName).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => string.Empty
+        };
+
+        if (contentType.Length == 0)
+        {
+            await WriteResponseAsync(stream, 415, "Unsupported Media Type", "text/plain; charset=utf-8",
+                "unsupported", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var body = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        await WriteBinaryResponseAsync(stream, contentType, body, cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task WriteResponseAsync(
         Stream stream,
         int statusCode,
@@ -158,7 +260,26 @@ public sealed class OverlayServer : IAsyncDisposable
             $"Content-Type: {contentType}\r\n" +
             $"Content-Length: {body.Length}\r\n" +
             "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
-            "Access-Control-Allow-Origin: *\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
+            "Connection: close\r\n\r\n");
+
+        await stream.WriteAsync(headers, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task WriteBinaryResponseAsync(
+        Stream stream,
+        string contentType,
+        byte[] body,
+        CancellationToken cancellationToken)
+    {
+        var headers = Encoding.ASCII.GetBytes(
+            "HTTP/1.1 200 OK\r\n" +
+            $"Content-Type: {contentType}\r\n" +
+            $"Content-Length: {body.Length}\r\n" +
+            "Cache-Control: public, max-age=31536000, immutable\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
             "Connection: close\r\n\r\n");
 
         await stream.WriteAsync(headers, cancellationToken).ConfigureAwait(false);
@@ -191,6 +312,32 @@ public sealed class OverlayServer : IAsyncDisposable
             catch (OperationCanceledException)
             {
                 // Expected on shutdown.
+            }
+        }
+
+        Task[] activeClients;
+        lock (_clientGate)
+        {
+            activeClients = [.. _activeClients];
+        }
+
+        foreach (var clientTask in activeClients)
+        {
+            try
+            {
+                await clientTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+            {
+                // Expected while shutting down.
+            }
+            catch (IOException)
+            {
+                // A browser closed its connection.
+            }
+            catch (Exception)
+            {
+                // The listener is already stopping; no further action is needed.
             }
         }
 

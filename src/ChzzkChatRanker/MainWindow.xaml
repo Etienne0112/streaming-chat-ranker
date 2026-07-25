@@ -1,7 +1,7 @@
 <Window x:Class="ChzzkChatRanker.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="치지직 오늘의 채팅 랭킹"
+        Title="치지직 채팅 랭킹 &amp; 보스전"
         Width="1180" Height="780" MinWidth="1000" MinHeight="690"
         WindowStartupLocation="CenterScreen"
         Background="#0A0E11"
@@ -113,8 +113,8 @@
                      HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
         <StackPanel Margin="13,0,0,0">
-          <TextBlock Text="치지직 채팅 랭킹" FontSize="21" FontWeight="Bold" />
-          <TextBlock Text="오늘 가장 활발한 시청자를 실시간으로 확인하세요" Margin="0,4,0,0"
+          <TextBlock Text="치지직 채팅 랭킹 &amp; 보스전" FontSize="21" FontWeight="Bold" />
+          <TextBlock Text="채팅 랭킹과 시청자 참여형 보스전을 한 화면에서 운영하세요" Margin="0,4,0,0"
                      Foreground="{StaticResource MutedBrush}" FontSize="12" />
         </StackPanel>
       </StackPanel>
@@ -164,8 +164,8 @@
           </Grid>
         </Border>
 
-        <UniformGrid Grid.Row="2" Columns="3">
-          <Border Style="{StaticResource CardStyle}" Margin="0,0,8,0">
+        <UniformGrid Grid.Row="2" Columns="4">
+          <Border Style="{StaticResource CardStyle}" Margin="0,0,6,0">
             <StackPanel>
               <TextBlock Text="오늘 채팅" Foreground="{StaticResource MutedBrush}" FontSize="12" />
               <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -174,7 +174,7 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource CardStyle}" Margin="8,0">
+          <Border Style="{StaticResource CardStyle}" Margin="6,0">
             <StackPanel>
               <TextBlock Text="참여 시청자" Foreground="{StaticResource MutedBrush}" FontSize="12" />
               <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -183,13 +183,22 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource CardStyle}" Margin="8,0,0,0">
+          <Border Style="{StaticResource CardStyle}" Margin="6,0">
             <StackPanel>
               <TextBlock Text="현재 1위" Foreground="{StaticResource MutedBrush}" FontSize="12" />
               <TextBlock Text="{Binding TopNickname}" Margin="0,9,0,0" FontSize="19" FontWeight="Bold"
                          Foreground="{StaticResource AccentBrush}" TextTrimming="CharacterEllipsis" />
               <TextBlock Text="{Binding TopCountText}" Margin="0,3,0,0" Foreground="{StaticResource MutedBrush}"
                          FontSize="11" />
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource CardStyle}" Margin="6,0,0,0">
+            <StackPanel>
+              <TextBlock Text="현재 보스" Foreground="{StaticResource MutedBrush}" FontSize="12" />
+              <TextBlock Text="{Binding BossName}" Margin="0,9,0,0" FontSize="15" FontWeight="Bold"
+                         Foreground="#F2F6F7" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding BossHealthText}" Margin="0,4,0,0"
+                         Foreground="{StaticResource AccentBrush}" FontSize="11" TextTrimming="CharacterEllipsis" />
             </StackPanel>
           </Border>
         </UniformGrid>
@@ -215,7 +224,7 @@
             </Grid>
 
             <Grid Grid.Row="1">
-              <TextBlock Text="아직 집계된 채팅이 없습니다" Foreground="{StaticResource MutedBrush}"
+              <TextBlock Text="{Binding EmptyRankingMessage}" Foreground="{StaticResource MutedBrush}"
                          HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13"
                          Visibility="{Binding EmptyRankingVisibility}" />
               <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="10,0,8,12">
@@ -258,7 +267,7 @@
         <Border Grid.Row="0" Style="{StaticResource CardStyle}">
           <StackPanel>
             <TextBlock Text="OBS 오버레이" FontSize="16" FontWeight="Bold" />
-            <TextBlock Text="브라우저 소스에 아래 주소를 붙여넣으세요. 권장 크기는 520 × 720입니다."
+            <TextBlock Text="브라우저 소스에 아래 주소를 붙여넣으세요. 랭킹+보스 권장 크기는 1080 × 720입니다."
                        Margin="0,6,0,0" Foreground="{StaticResource MutedBrush}" FontSize="11"
                        TextWrapping="Wrap" LineHeight="17" />
             <Border Margin="0,14,0,0" Background="#0C1215" BorderBrush="{StaticResource LineBrush}"
@@ -274,6 +283,30 @@
               </Grid.ColumnDefinitions>
               <Button Content="주소 복사" Click="CopyOverlayUrl_Click" Style="{StaticResource PrimaryButtonStyle}" />
               <Button Grid.Column="2" Content="미리보기" Click="PreviewOverlay_Click"
+                      Style="{StaticResource SecondaryButtonStyle}" />
+            </Grid>
+            <Border Margin="0,12,0,0" Background="#0C1215" BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="1" CornerRadius="9" Padding="11">
+              <StackPanel>
+                <TextBlock Text="기능 빠른 설정" FontWeight="SemiBold" FontSize="11" Margin="0,0,0,5" />
+                <WrapPanel>
+                  <CheckBox Content="랭킹" IsChecked="{Binding RankingEnabled}" Margin="0,0,12,0" />
+                  <CheckBox Content="보스전" IsChecked="{Binding BossEnabled}" Margin="0,0,12,0" />
+                  <CheckBox Content="도배 방지" IsChecked="{Binding SpamProtectionEnabled}" />
+                </WrapPanel>
+                <TextBlock Text="{Binding BatchStatusText}" Margin="0,7,0,0"
+                           Foreground="{StaticResource MutedBrush}" FontSize="10" />
+              </StackPanel>
+            </Border>
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Button Content="보스·집계 설정" Click="OpenBossSettings_Click"
+                      Style="{StaticResource SecondaryButtonStyle}" />
+              <Button Grid.Column="2" Content="보스 초기화" Click="ResetBoss_Click"
                       Style="{StaticResource SecondaryButtonStyle}" />
             </Grid>
             <Border Margin="0,14,0,0" Background="#10231C" CornerRadius="9" Padding="11">

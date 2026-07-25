@@ -23,12 +23,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private readonly StatsStore _store;
     private readonly ChzzkChatClient _chatClient;
+    private readonly ChatBatchProcessor _batchProcessor;
     private readonly OverlayServer _overlayServer;
     private readonly DispatcherTimer _clockTimer;
+    private readonly SemaphoreSlim _configurationGate = new(1, 1);
+    private AppConfig _config = new();
     private bool _shutdownComplete;
     private bool _isConnecting;
+    private bool _suppressConfigSave;
+    private long _lastUiRevision = -1;
     private string _channelInput = string.Empty;
     private bool _autoConnect = true;
+    private bool _rankingEnabled = true;
+    private bool _bossEnabled = true;
+    private bool _spamProtectionEnabled = true;
     private string _statusText = "연결 중지";
     private string _statusDetail = "채널 주소를 입력하고 연결을 시작하세요.";
     private Brush _statusBrush = MutedBrush;
@@ -38,37 +46,59 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _participantCount = "0";
     private string _topNickname = "-";
     private string _topCountText = "채팅을 기다리는 중";
+    private string _bossName = "-";
+    private string _bossHealthText = "0 / 0";
+    private string _batchStatusText = "대기 중인 채팅 없음";
     private string _currentDateText = string.Empty;
+    private string _emptyRankingMessage = "아직 집계된 채팅이 없습니다";
     private Visibility _emptyRankingVisibility = Visibility.Visible;
 
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = this;
 
         var dataDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ChzzkChatRanker");
 
         _store = new StatsStore(dataDirectory);
+        _config = _store.GetConfig();
         _chatClient = new ChzzkChatClient();
-        _overlayServer = new OverlayServer(_store.GetTodaySnapshot);
+        _batchProcessor = new ChatBatchProcessor(_store);
+        _overlayServer = new OverlayServer(
+            () => _store.GetOverlaySnapshot(),
+            _store.BossAssetDirectory);
         _chatClient.StatusChanged += ChatClient_StatusChanged;
         _chatClient.ChatReceived += ChatClient_ChatReceived;
+        _batchProcessor.BatchApplied += BatchProcessor_BatchApplied;
+        _batchProcessor.ProcessingFailed += BatchProcessor_ProcessingFailed;
 
-        var config = _store.GetConfig();
-        _channelInput = config.ChannelInput;
-        _autoConnect = config.AutoConnect;
+        _suppressConfigSave = true;
+        _channelInput = _config.ChannelInput;
+        _autoConnect = _config.AutoConnect;
+        _rankingEnabled = _config.RankingEnabled;
+        _bossEnabled = _config.BossEnabled;
+        _spamProtectionEnabled = _config.SpamProtectionEnabled;
+        _suppressConfigSave = false;
+        DataContext = this;
 
-        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) =>
         {
             UpdateDateText();
-            ApplySnapshot(_store.GetTodaySnapshot());
+            var snapshot = _store.GetOverlaySnapshot();
+            if (snapshot.Revision != _lastUiRevision)
+            {
+                ApplyOverlaySnapshot(snapshot);
+            }
+            else
+            {
+                ApplyBossSummary(snapshot.Boss);
+            }
         };
 
         UpdateDateText();
-        ApplySnapshot(_store.GetTodaySnapshot());
+        ApplyOverlaySnapshot(_store.GetOverlaySnapshot());
     }
 
     public ObservableCollection<RankingRowViewModel> RankingRows { get; } = new();
@@ -84,6 +114,42 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         get => _autoConnect;
         set => SetField(ref _autoConnect, value);
+    }
+
+    public bool RankingEnabled
+    {
+        get => _rankingEnabled;
+        set
+        {
+            if (SetField(ref _rankingEnabled, value))
+            {
+                SaveQuickFeatureSettings();
+            }
+        }
+    }
+
+    public bool BossEnabled
+    {
+        get => _bossEnabled;
+        set
+        {
+            if (SetField(ref _bossEnabled, value))
+            {
+                SaveQuickFeatureSettings();
+            }
+        }
+    }
+
+    public bool SpamProtectionEnabled
+    {
+        get => _spamProtectionEnabled;
+        set
+        {
+            if (SetField(ref _spamProtectionEnabled, value))
+            {
+                SaveQuickFeatureSettings();
+            }
+        }
     }
 
     public string StatusText
@@ -140,10 +206,34 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         private set => SetField(ref _topCountText, value);
     }
 
+    public string BossName
+    {
+        get => _bossName;
+        private set => SetField(ref _bossName, value);
+    }
+
+    public string BossHealthText
+    {
+        get => _bossHealthText;
+        private set => SetField(ref _bossHealthText, value);
+    }
+
+    public string BatchStatusText
+    {
+        get => _batchStatusText;
+        private set => SetField(ref _batchStatusText, value);
+    }
+
     public string CurrentDateText
     {
         get => _currentDateText;
         private set => SetField(ref _currentDateText, value);
+    }
+
+    public string EmptyRankingMessage
+    {
+        get => _emptyRankingMessage;
+        private set => SetField(ref _emptyRankingMessage, value);
     }
 
     public Visibility EmptyRankingVisibility
@@ -220,7 +310,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _isConnecting = true;
         try
         {
-            _store.UpdateConfig(ChannelInput, AutoConnect);
+            PersistConnectionConfig();
             await _chatClient.StartAsync(ChannelInput);
             ConnectButtonText = "연결 중지";
         }
@@ -264,42 +354,175 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        var snapshot = _store.Record(chat);
+        var queueResult = _batchProcessor.Enqueue(chat);
         Dispatcher.BeginInvoke(() =>
         {
-            ApplySnapshot(snapshot);
+            var annotation = queueResult switch
+            {
+                ChatQueueResult.RejectedByCooldown => " · 도배 제외",
+                ChatQueueResult.FeaturesDisabled => " · 기능 꺼짐",
+                _ => string.Empty
+            };
+
             RecentChats.Insert(0, new RecentChatViewModel(
-                chat.Nickname,
+                chat.Nickname + annotation,
                 chat.IsHidden ? "[블라인드 처리된 채팅]" : chat.Message,
-                DateTime.Now.ToString("HH:mm")));
+                DateTime.Now.ToString("HH:mm:ss")));
 
             while (RecentChats.Count > 12)
             {
                 RecentChats.RemoveAt(RecentChats.Count - 1);
             }
+
+            BatchStatusText = queueResult == ChatQueueResult.Accepted
+                ? $"{_batchProcessor.PendingCount:N0}개 채팅 반영 대기 중"
+                : queueResult == ChatQueueResult.RejectedByCooldown
+                    ? "빠른 연속 채팅을 제외했습니다"
+                    : "랭킹과 보스 기능이 모두 꺼져 있습니다";
         });
     }
 
-    private void ApplySnapshot(DashboardSnapshot snapshot)
+    private void BatchProcessor_BatchApplied(object? sender, BatchApplyResult result)
     {
+        Dispatcher.BeginInvoke(() =>
+        {
+            ApplyOverlaySnapshot(result.Snapshot);
+            BatchStatusText =
+                $"{result.ProcessedMessages:N0}개 동시 반영 · {_config.BatchUpdateSeconds:0.##}초 주기";
+        });
+    }
+
+    private void BatchProcessor_ProcessingFailed(object? sender, Exception exception)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            BatchStatusText = "채팅 반영을 다시 시도하고 있습니다";
+            StatusDetail = $"집계 처리 중 오류: {exception.Message}";
+        });
+    }
+
+    private void ApplyOverlaySnapshot(OverlaySnapshot snapshot)
+    {
+        _lastUiRevision = snapshot.Revision;
         TotalChats = snapshot.TotalMessages.ToString("N0", CultureInfo.GetCultureInfo("ko-KR"));
         ParticipantCount = snapshot.ParticipantCount.ToString("N0", CultureInfo.GetCultureInfo("ko-KR"));
 
         var top = snapshot.Rankings.FirstOrDefault();
-        TopNickname = top?.Nickname ?? "-";
-        TopCountText = top is null ? "채팅을 기다리는 중" : $"{top.Count:N0}회 참여";
-        EmptyRankingVisibility = snapshot.Rankings.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TopNickname = snapshot.RankingEnabled ? top?.Nickname ?? "-" : "기능 꺼짐";
+        TopCountText = !snapshot.RankingEnabled
+            ? "설정에서 다시 켤 수 있습니다"
+            : top is null ? "채팅을 기다리는 중" : $"{top.Count:N0}회 참여";
+        EmptyRankingMessage = snapshot.RankingEnabled
+            ? "아직 집계된 채팅이 없습니다"
+            : "채팅 랭킹 기능이 꺼져 있습니다";
+        EmptyRankingVisibility = !snapshot.RankingEnabled || snapshot.Rankings.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         RankingRows.Clear();
-        var maximum = Math.Max(1, snapshot.Rankings.FirstOrDefault()?.Count ?? 1);
-        foreach (var entry in snapshot.Rankings.Take(100))
+        if (snapshot.RankingEnabled)
         {
-            RankingRows.Add(new RankingRowViewModel(
-                entry.Rank,
-                entry.Nickname,
-                entry.Count,
-                (double)entry.Count / maximum,
-                entry.Rank == 1 ? AccentBrush : MutedBrush));
+            var maximum = Math.Max(1, snapshot.Rankings.FirstOrDefault()?.Count ?? 1);
+            foreach (var entry in snapshot.Rankings.Take(100))
+            {
+                RankingRows.Add(new RankingRowViewModel(
+                    entry.Rank,
+                    entry.Nickname,
+                    entry.Count,
+                    (double)entry.Count / maximum,
+                    entry.Rank == 1 ? AccentBrush : MutedBrush));
+            }
+        }
+
+        ApplyBossSummary(snapshot.Boss);
+    }
+
+    private void ApplyBossSummary(BossOverlaySnapshot boss)
+    {
+        BossName = BossEnabled ? $"STAGE {boss.StageNumber} · {boss.Name}" : "보스전 꺼짐";
+        BossHealthText = BossEnabled
+            ? boss.IsDefeated
+                ? $"{boss.DefeatedBy}님이 처치!"
+                : $"{boss.CurrentHealth:N0} / {boss.MaxHealth:N0} HP"
+            : "진행 상태는 보존됩니다";
+    }
+
+    private async void SaveQuickFeatureSettings()
+    {
+        if (_suppressConfigSave)
+        {
+            return;
+        }
+
+        var rankingEnabled = RankingEnabled;
+        var bossEnabled = BossEnabled;
+        var spamProtectionEnabled = SpamProtectionEnabled;
+        var channelInput = ChannelInput;
+        var autoConnect = AutoConnect;
+
+        await _configurationGate.WaitAsync();
+        try
+        {
+            await _batchProcessor.FlushThenReconfigureAsync(() =>
+            {
+                _config.RankingEnabled = rankingEnabled;
+                _config.BossEnabled = bossEnabled;
+                _config.SpamProtectionEnabled = spamProtectionEnabled;
+                _config.ChannelInput = channelInput;
+                _config.AutoConnect = autoConnect;
+                _store.SaveConfig(_config);
+            });
+            ApplyOverlaySnapshot(_store.GetOverlaySnapshot());
+        }
+        catch (Exception exception)
+        {
+            StatusDetail = $"빠른 설정을 저장하지 못했습니다: {exception.Message}";
+        }
+        finally
+        {
+            _configurationGate.Release();
+        }
+    }
+
+    private void PersistConnectionConfig()
+    {
+        _config.ChannelInput = ChannelInput;
+        _config.AutoConnect = AutoConnect;
+        _store.UpdateConnectionConfig(ChannelInput, AutoConnect);
+    }
+
+    private async void OpenBossSettings_Click(object sender, RoutedEventArgs e)
+    {
+        await _configurationGate.WaitAsync();
+        try
+        {
+            await _batchProcessor.FlushAsync();
+            _config.ChannelInput = ChannelInput;
+            _config.AutoConnect = AutoConnect;
+            var dialog = new BossSettingsWindow(_config, _store.BossAssetDirectory) { Owner = this };
+            if (dialog.ShowDialog() != true || dialog.ResultConfig is null)
+            {
+                return;
+            }
+
+            var newConfig = dialog.ResultConfig;
+            await _batchProcessor.FlushThenReconfigureAsync(() => _store.SaveConfig(newConfig));
+            _config = newConfig;
+            _suppressConfigSave = true;
+            RankingEnabled = _config.RankingEnabled;
+            BossEnabled = _config.BossEnabled;
+            SpamProtectionEnabled = _config.SpamProtectionEnabled;
+            _suppressConfigSave = false;
+            ApplyOverlaySnapshot(_store.GetOverlaySnapshot());
+            BatchStatusText = $"설정 저장 완료 · {_config.BatchUpdateSeconds:0.##}초 주기";
+        }
+        catch (Exception exception)
+        {
+            StatusDetail = $"설정을 저장하지 못했습니다: {exception.Message}";
+        }
+        finally
+        {
+            _configurationGate.Release();
         }
     }
 
@@ -362,7 +585,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         StatusDetail = "CSV 파일을 저장했습니다.";
     }
 
-    private void ResetToday_Click(object sender, RoutedEventArgs e)
+    private async void ResetToday_Click(object sender, RoutedEventArgs e)
     {
         var result = MessageBox.Show(
             this,
@@ -377,10 +600,46 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        _store.ResetToday();
-        RecentChats.Clear();
-        ApplySnapshot(_store.GetTodaySnapshot());
-        StatusDetail = "오늘의 채팅 집계를 초기화했습니다.";
+        await _configurationGate.WaitAsync();
+        try
+        {
+            await _batchProcessor.FlushAsync();
+            _store.ResetToday();
+            RecentChats.Clear();
+            ApplyOverlaySnapshot(_store.GetOverlaySnapshot());
+            StatusDetail = "오늘의 채팅 집계를 초기화했습니다.";
+        }
+        finally
+        {
+            _configurationGate.Release();
+        }
+    }
+
+    private async void ResetBoss_Click(object sender, RoutedEventArgs e)
+    {
+        var result = MessageBox.Show(
+            this,
+            "현재 보스를 STAGE 1의 최대 체력으로 초기화할까요?",
+            "보스 진행 초기화",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (result != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        await _configurationGate.WaitAsync();
+        try
+        {
+            await _batchProcessor.FlushAsync();
+            ApplyOverlaySnapshot(_store.ResetBoss());
+            StatusDetail = "보스 진행을 STAGE 1로 초기화했습니다.";
+        }
+        finally
+        {
+            _configurationGate.Release();
+        }
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
@@ -393,16 +652,43 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         e.Cancel = true;
         IsEnabled = false;
         _clockTimer.Stop();
-        _store.UpdateConfig(ChannelInput, AutoConnect);
 
+        await _configurationGate.WaitAsync();
         try
         {
-            await _chatClient.DisposeAsync();
-            await _overlayServer.DisposeAsync();
-            await _store.DisposeAsync();
+            PersistConnectionConfig();
+            _batchProcessor.BatchApplied -= BatchProcessor_BatchApplied;
+            _batchProcessor.ProcessingFailed -= BatchProcessor_ProcessingFailed;
+            try
+            {
+                await _chatClient.DisposeAsync();
+            }
+            finally
+            {
+                try
+                {
+                    await _batchProcessor.DisposeAsync();
+                }
+                finally
+                {
+                    try
+                    {
+                        await _overlayServer.DisposeAsync();
+                    }
+                    finally
+                    {
+                        await _store.DisposeAsync();
+                    }
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"종료 처리 오류: {exception}");
         }
         finally
         {
+            _configurationGate.Release();
             _shutdownComplete = true;
             Close();
         }

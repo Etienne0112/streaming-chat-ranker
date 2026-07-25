@@ -8,3 +8,7 @@ public sealed record ChatMessage(
     long Timestamp,
     bool IsRecent = false,
     bool IsHidden = false);
+
+public readonly record struct QueuedChatMessage(
+    ChatMessage Message,
+    DateTimeOffset ReceivedAt);

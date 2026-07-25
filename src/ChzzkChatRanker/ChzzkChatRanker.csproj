@@ -8,6 +8,7 @@
     <AssemblyName>ChzzkChatRanker</AssemblyName>
     <RootNamespace>ChzzkChatRanker</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
