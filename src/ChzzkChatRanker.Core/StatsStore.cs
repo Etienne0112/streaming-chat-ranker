@@ -205,6 +205,9 @@ public sealed class StatsStore : IAsyncDisposable
                 var stage = GetCurrentStageLocked();
                 var totalDamage = 0;
                 var lastAttacker = string.Empty;
+                var attackerIds = new HashSet<string>(StringComparer.Ordinal);
+                var displayedAttackers = new List<string>(2);
+                var attackerCount = 0;
 
                 foreach (var queued in messages)
                 {
@@ -219,6 +222,18 @@ public sealed class StatsStore : IAsyncDisposable
                     totalDamage += actualDamage;
                     appliedBossHits++;
                     lastAttacker = message.Nickname;
+                    var attackerKey = string.IsNullOrWhiteSpace(message.UserIdHash)
+                        ? "nickname:" + message.Nickname
+                        : message.UserIdHash;
+                    if (attackerIds.Add(attackerKey))
+                    {
+                        attackerCount++;
+                        if (displayedAttackers.Count < 2)
+                        {
+                            displayedAttackers.Add(
+                                string.IsNullOrWhiteSpace(message.Nickname) ? "익명" : message.Nickname);
+                        }
+                    }
 
                     if (_document.BossProgress.CurrentHealth <= 0)
                     {
@@ -240,6 +255,8 @@ public sealed class StatsStore : IAsyncDisposable
                     _document.BossProgress.LastEventType =
                         _document.BossProgress.IsDefeated ? "defeated" : "hit";
                     _document.BossProgress.LastAttacker = lastAttacker;
+                    _document.BossProgress.LastAttackerNames = displayedAttackers;
+                    _document.BossProgress.LastAttackerCount = attackerCount;
                     _document.BossProgress.LastDamage = totalDamage;
                     _document.BossProgress.LastHitCount = appliedBossHits;
                     _document.BossProgress.LastEventAt = koreaNow;
@@ -318,6 +335,8 @@ public sealed class StatsStore : IAsyncDisposable
             _document.BossProgress.EventSequence++;
             _document.BossProgress.LastEventType = "spawn";
             _document.BossProgress.LastAttacker = string.Empty;
+            _document.BossProgress.LastAttackerNames = [];
+            _document.BossProgress.LastAttackerCount = 0;
             _document.BossProgress.LastDamage = 0;
             _document.BossProgress.LastHitCount = 0;
             _document.BossProgress.LastEventAt = koreaNow;
@@ -421,6 +440,8 @@ public sealed class StatsStore : IAsyncDisposable
             _document.BossProgress.EventSequence,
             _document.BossProgress.LastEventType,
             _document.BossProgress.LastAttacker,
+            _document.BossProgress.LastAttackerNames.ToArray(),
+            _document.BossProgress.LastAttackerCount,
             _document.BossProgress.LastDamage,
             _document.BossProgress.LastHitCount,
             _document.Config.HitAnimationMilliseconds,
@@ -460,6 +481,8 @@ public sealed class StatsStore : IAsyncDisposable
         _document.BossProgress.EventSequence++;
         _document.BossProgress.LastEventType = "spawn";
         _document.BossProgress.LastAttacker = string.Empty;
+        _document.BossProgress.LastAttackerNames = [];
+        _document.BossProgress.LastAttackerCount = 0;
         _document.BossProgress.LastDamage = 0;
         _document.BossProgress.LastHitCount = 0;
         _document.BossProgress.LastEventAt = koreaNow;
@@ -547,6 +570,9 @@ public sealed class StatsStore : IAsyncDisposable
             _document.BossProgress.DefeatedBy = string.Empty;
             _document.BossProgress.LastEventType = "spawn";
             _document.BossProgress.EventSequence++;
+            _document.BossProgress.LastAttacker = string.Empty;
+            _document.BossProgress.LastAttackerNames = [];
+            _document.BossProgress.LastAttackerCount = 0;
             _document.BossProgress.LastDamage = 0;
             _document.BossProgress.LastHitCount = 0;
             _document.BossProgress.LastEventAt = DateTimeOffset.UtcNow;
@@ -576,6 +602,15 @@ public sealed class StatsStore : IAsyncDisposable
         _document.Config = NormalizeConfig(_document.Config);
         _document.Days ??= new Dictionary<string, DayStats>(StringComparer.Ordinal);
         _document.BossProgress ??= new BossProgress();
+        _document.BossProgress.LastAttackerNames ??= [];
+        _document.BossProgress.LastAttackerNames = _document.BossProgress.LastAttackerNames
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .Take(2)
+            .ToList();
+        _document.BossProgress.LastAttackerCount = Math.Max(
+            _document.BossProgress.LastAttackerCount,
+            _document.BossProgress.LastAttackerNames.Count);
 
         foreach (var day in _document.Days.Values)
         {

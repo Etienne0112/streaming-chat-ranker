@@ -77,6 +77,8 @@ public sealed class BossProgress
     public long EventSequence { get; set; }
     public string LastEventType { get; set; } = "spawn";
     public string LastAttacker { get; set; } = string.Empty;
+    public List<string> LastAttackerNames { get; set; } = [];
+    public int LastAttackerCount { get; set; }
     public int LastDamage { get; set; }
     public int LastHitCount { get; set; }
     public DateTimeOffset LastEventAt { get; set; }

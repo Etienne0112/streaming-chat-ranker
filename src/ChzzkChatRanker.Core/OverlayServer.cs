@@ -35,6 +35,8 @@ public sealed class OverlayServer : IAsyncDisposable
     public int Port { get; private set; }
     public string BaseUrl => $"http://127.0.0.1:{Port}/";
     public string OverlayUrl => BaseUrl + "overlay";
+    public string RankingOverlayUrl => BaseUrl + "overlay/ranking";
+    public string BossOverlayUrl => BaseUrl + "overlay/boss";
 
     public void Start(int preferredPort = 17891)
     {
@@ -167,6 +169,10 @@ public sealed class OverlayServer : IAsyncDisposable
                 case "/":
                 case "/overlay":
                 case "/overlay/":
+                case "/overlay/ranking":
+                case "/overlay/ranking/":
+                case "/overlay/boss":
+                case "/overlay/boss/":
                     await WriteResponseAsync(stream, 200, "OK", "text/html; charset=utf-8", _overlayHtml,
                         cancellationToken).ConfigureAwait(false);
                     break;

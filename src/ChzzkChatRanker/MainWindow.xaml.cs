@@ -42,6 +42,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private Brush _statusBrush = MutedBrush;
     private string _connectButtonText = "연결 시작";
     private string _overlayUrl = "준비 중...";
+    private string _rankingOverlayUrl = "준비 중...";
+    private string _bossOverlayUrl = "준비 중...";
     private string _totalChats = "0";
     private string _participantCount = "0";
     private string _topNickname = "-";
@@ -182,6 +184,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         private set => SetField(ref _overlayUrl, value);
     }
 
+    public string RankingOverlayUrl
+    {
+        get => _rankingOverlayUrl;
+        private set => SetField(ref _rankingOverlayUrl, value);
+    }
+
+    public string BossOverlayUrl
+    {
+        get => _bossOverlayUrl;
+        private set => SetField(ref _bossOverlayUrl, value);
+    }
+
     public string TotalChats
     {
         get => _totalChats;
@@ -248,10 +262,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             _overlayServer.Start();
             OverlayUrl = _overlayServer.OverlayUrl + "?top=5";
+            RankingOverlayUrl = _overlayServer.RankingOverlayUrl + "?top=5";
+            BossOverlayUrl = _overlayServer.BossOverlayUrl;
         }
         catch (Exception exception)
         {
             OverlayUrl = "오버레이 시작 실패";
+            RankingOverlayUrl = "오버레이 시작 실패";
+            BossOverlayUrl = "오버레이 시작 실패";
             StatusDetail = exception.Message;
         }
 
@@ -528,24 +546,32 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void CopyOverlayUrl_Click(object sender, RoutedEventArgs e)
     {
-        if (!OverlayUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        var url = GetRequestedOverlayUrl(sender);
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        Clipboard.SetText(OverlayUrl);
+        Clipboard.SetText(url);
         StatusDetail = "OBS 오버레이 주소를 클립보드에 복사했습니다.";
     }
 
     private void PreviewOverlay_Click(object sender, RoutedEventArgs e)
     {
-        if (!OverlayUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        var url = GetRequestedOverlayUrl(sender);
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        Process.Start(new ProcessStartInfo(OverlayUrl) { UseShellExecute = true });
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
+
+    private string GetRequestedOverlayUrl(object sender) =>
+        sender is FrameworkElement { Tag: string taggedUrl } &&
+        !string.IsNullOrWhiteSpace(taggedUrl)
+            ? taggedUrl
+            : OverlayUrl;
 
     private void ExportCsv_Click(object sender, RoutedEventArgs e)
     {

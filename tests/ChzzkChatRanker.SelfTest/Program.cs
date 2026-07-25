@@ -73,6 +73,19 @@ try
         Check(nextStage.Boss.Name == "테스트 보스 2", "지연 후 다음 스테이지");
         Check(nextStage.Boss.CurrentHealth == 50 && !nextStage.Boss.IsDefeated, "다음 보스 최대 체력");
 
+        var attackerSummary = store.ApplyBatch(
+        [
+            new ChatMessage("attacker-a", "알파", "common_user", "a", 10),
+            new ChatMessage("attacker-b", "베타", "common_user", "b", 11),
+            new ChatMessage("attacker-c", "감마", "common_user", "c", 12),
+            new ChatMessage("attacker-d", "델타", "common_user", "d", 13)
+        ], storeNow.AddSeconds(3));
+        Check(attackerSummary.Snapshot.Boss.LastAttackerNames.SequenceEqual(
+                new[] { "알파", "베타" }),
+            "보스 공격자 이름은 최대 두 명만 보존");
+        Check(attackerSummary.Snapshot.Boss.LastAttackerCount == 4,
+            "두 명을 넘는 공격자 인원 요약");
+
         var tinyPng = Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         var assetPath = Path.Combine(store.BossAssetDirectory, "test.png");
@@ -99,9 +112,15 @@ try
         using var http = new HttpClient();
         var stateJson = await http.GetStringAsync(overlay.BaseUrl + "api/state");
         var overlayHtml = await http.GetStringAsync(overlay.OverlayUrl);
-        Check(stateJson.Contains("\"totalMessages\":3", StringComparison.Ordinal), "오버레이 상태 API");
+        var rankingOverlayHtml = await http.GetStringAsync(overlay.RankingOverlayUrl);
+        var bossOverlayHtml = await http.GetStringAsync(overlay.BossOverlayUrl);
+        Check(stateJson.Contains("\"totalMessages\":7", StringComparison.Ordinal), "오버레이 상태 API");
         Check(overlayHtml.Contains("오늘의 채팅 랭킹", StringComparison.Ordinal), "오버레이 HTML");
         Check(overlayHtml.Contains("boss-panel", StringComparison.Ordinal), "보스 오버레이 HTML");
+        Check(rankingOverlayHtml.Contains("viewMode", StringComparison.Ordinal),
+            "랭킹 전용 오버레이 경로");
+        Check(bossOverlayHtml.Contains("viewMode", StringComparison.Ordinal),
+            "보스 전용 오버레이 경로");
         var assetResponse = await http.GetAsync(overlay.BaseUrl + "boss-assets/test.png");
         Check(assetResponse.IsSuccessStatusCode &&
               assetResponse.Content.Headers.ContentType?.MediaType == "image/png", "보스 이미지 안전 서빙");

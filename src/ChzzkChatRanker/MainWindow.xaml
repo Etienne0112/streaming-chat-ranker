@@ -267,23 +267,63 @@
         <Border Grid.Row="0" Style="{StaticResource CardStyle}">
           <StackPanel>
             <TextBlock Text="OBS 오버레이" FontSize="16" FontWeight="Bold" />
-            <TextBlock Text="브라우저 소스에 아래 주소를 붙여넣으세요. 랭킹+보스 권장 크기는 1080 × 720입니다."
+            <TextBlock Text="랭킹과 보스를 각각 별도의 브라우저 소스로 추가하세요."
                        Margin="0,6,0,0" Foreground="{StaticResource MutedBrush}" FontSize="11"
                        TextWrapping="Wrap" LineHeight="17" />
-            <Border Margin="0,14,0,0" Background="#0C1215" BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1" CornerRadius="9" Padding="11">
-              <TextBlock Text="{Binding OverlayUrl}" Foreground="#AFC0C7" FontFamily="Consolas"
-                         FontSize="10" TextWrapping="Wrap" />
-            </Border>
+            <Grid Margin="0,13,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="76" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="76" />
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <TextBlock Grid.ColumnSpan="5" Text="채팅 랭킹 · 권장 520 × 720"
+                         Foreground="#DDE5E8" FontWeight="SemiBold" FontSize="10" />
+              <Border Grid.Row="1" Margin="0,5,0,0" Background="#0C1215"
+                      BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                      CornerRadius="9" Padding="9,7">
+                <TextBlock Text="{Binding RankingOverlayUrl}" Foreground="#AFC0C7"
+                           FontFamily="Consolas" FontSize="9" TextWrapping="Wrap" />
+              </Border>
+              <Button Grid.Row="1" Grid.Column="2" Margin="0,5,0,0" Content="복사"
+                      Tag="{Binding RankingOverlayUrl}" Click="CopyOverlayUrl_Click"
+                      Style="{StaticResource PrimaryButtonStyle}" Padding="8,7" />
+              <Button Grid.Row="1" Grid.Column="4" Margin="0,5,0,0" Content="미리보기"
+                      Tag="{Binding RankingOverlayUrl}" Click="PreviewOverlay_Click"
+                      Style="{StaticResource SecondaryButtonStyle}" Padding="8,7" />
+            </Grid>
+
             <Grid Margin="0,10,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="8" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="76" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="76" />
               </Grid.ColumnDefinitions>
-              <Button Content="주소 복사" Click="CopyOverlayUrl_Click" Style="{StaticResource PrimaryButtonStyle}" />
-              <Button Grid.Column="2" Content="미리보기" Click="PreviewOverlay_Click"
-                      Style="{StaticResource SecondaryButtonStyle}" />
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <TextBlock Grid.ColumnSpan="5" Text="보스전 · 권장 560 × 720"
+                         Foreground="#DDE5E8" FontWeight="SemiBold" FontSize="10" />
+              <Border Grid.Row="1" Margin="0,5,0,0" Background="#0C1215"
+                      BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                      CornerRadius="9" Padding="9,7">
+                <TextBlock Text="{Binding BossOverlayUrl}" Foreground="#AFC0C7"
+                           FontFamily="Consolas" FontSize="9" TextWrapping="Wrap" />
+              </Border>
+              <Button Grid.Row="1" Grid.Column="2" Margin="0,5,0,0" Content="복사"
+                      Tag="{Binding BossOverlayUrl}" Click="CopyOverlayUrl_Click"
+                      Style="{StaticResource PrimaryButtonStyle}" Padding="8,7" />
+              <Button Grid.Row="1" Grid.Column="4" Margin="0,5,0,0" Content="미리보기"
+                      Tag="{Binding BossOverlayUrl}" Click="PreviewOverlay_Click"
+                      Style="{StaticResource SecondaryButtonStyle}" Padding="8,7" />
             </Grid>
             <Border Margin="0,12,0,0" Background="#0C1215" BorderBrush="{StaticResource LineBrush}"
                     BorderThickness="1" CornerRadius="9" Padding="11">

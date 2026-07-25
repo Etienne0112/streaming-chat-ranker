@@ -33,6 +33,8 @@ public sealed record BossOverlaySnapshot(
     long EventSequence,
     string EventType,
     string LastAttacker,
+    IReadOnlyList<string> LastAttackerNames,
+    int LastAttackerCount,
     int LastDamage,
     int LastHitCount,
     int HitAnimationMilliseconds,

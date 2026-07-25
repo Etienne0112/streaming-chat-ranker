@@ -262,6 +262,10 @@
     const hpValue = document.querySelector('#hpValue');
     const hpFill = document.querySelector('#hpFill');
     const damageInfo = document.querySelector('#damageInfo');
+    const normalizedPath = location.pathname.toLowerCase().replace(/\/+$/, '');
+    const viewMode = normalizedPath.endsWith('/ranking')
+      ? 'ranking'
+      : normalizedPath.endsWith('/boss') ? 'boss' : 'combined';
     const topCount = Math.max(1, Math.min(20, Number(new URLSearchParams(location.search).get('top')) || 5));
     const number = new Intl.NumberFormat('ko-KR');
     let lastRevision = null;
@@ -306,6 +310,21 @@
       damagePop.classList.remove('show');
       void damagePop.offsetWidth;
       damagePop.classList.add('show');
+    }
+
+    function attackLabel(boss) {
+      const names = (boss.lastAttackerNames || []).filter(Boolean).slice(0, 2);
+      const attackerCount = Math.max(names.length, boss.lastAttackerCount || 0);
+      if (!names.length) {
+        return `${boss.lastAttacker || '누군가'}님이 공격`;
+      }
+      if (attackerCount <= 1) {
+        return `${names[0]}님이 공격`;
+      }
+      if (attackerCount === 2) {
+        return `${names.join(', ')}님이 공격`;
+      }
+      return `${names.join(', ')} 외 ${number.format(attackerCount - names.length)}명이 공격`;
     }
 
     function showIdle(boss) {
@@ -353,10 +372,7 @@
         setBossImage(boss.hitImageFile || boss.idleImageFile, boss.icon);
         restartClass('hit');
         showDamage(boss.lastDamage);
-        const attackLabel = boss.lastHitCount > 1
-          ? `채팅 ${number.format(boss.lastHitCount)}건 연합 공격`
-          : `${boss.lastAttacker}님의 공격`;
-        battleMessage.textContent = `${attackLabel} · ${number.format(boss.lastDamage)} DAMAGE`;
+        battleMessage.textContent = `${attackLabel(boss)} · ${number.format(boss.lastDamage)} DAMAGE`;
 
         hitTimer = setTimeout(() => {
           if (boss.eventType === 'defeated' || latestBoss?.isDefeated) {
@@ -459,14 +475,16 @@
     }
 
     function render(state) {
-      rankBoard.hidden = !state.rankingEnabled;
-      bossBoard.hidden = !state.bossEnabled;
-      shell.classList.toggle('single', state.rankingEnabled !== state.bossEnabled);
-      if (!state.rankingEnabled && !state.bossEnabled) return;
+      const showRanking = state.rankingEnabled && viewMode !== 'boss';
+      const showBoss = state.bossEnabled && viewMode !== 'ranking';
+      rankBoard.hidden = !showRanking;
+      bossBoard.hidden = !showBoss;
+      shell.classList.toggle('single', showRanking !== showBoss);
+      if (!showRanking && !showBoss) return;
 
-      if (state.bossEnabled && state.boss) renderBoss(state.boss);
+      if (showBoss && state.boss) renderBoss(state.boss);
       if (state.revision === lastRevision) return;
-      if (state.rankingEnabled) renderRanking(state);
+      if (showRanking) renderRanking(state);
       lastRevision = state.revision;
     }
 
@@ -475,7 +493,7 @@
         const response = await fetch('/api/state', { cache: 'no-store' });
         if (response.ok) render(await response.json());
       } catch (_) {}
-      setTimeout(update, 250);
+      setTimeout(update, 500);
     }
     update();
   </script>
