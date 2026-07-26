@@ -1,0 +1,324 @@
+<Window x:Class="ChzzkBattleArena.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="아레나 설정"
+        Width="980" Height="760" MinWidth="880" MinHeight="680"
+        WindowStartupLocation="CenterOwner"
+        Background="#0A0F16" Foreground="#F3F6FA"
+        FontFamily="{StaticResource AppFont}">
+  <Window.Resources>
+    <SolidColorBrush x:Key="AccentBrush" Color="#6EF0B0" />
+    <SolidColorBrush x:Key="PanelBrush" Color="#111923" />
+    <SolidColorBrush x:Key="LineBrush" Color="#293847" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#91A0AF" />
+
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="#0B1119" />
+      <Setter Property="Foreground" Value="#F3F6FA" />
+      <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="10,8" />
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Background" Value="#0B1119" />
+      <Setter Property="Foreground" Value="#F3F6FA" />
+      <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+      <Setter Property="Padding" Value="8,6" />
+    </Style>
+    <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Foreground" Value="#07110D" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="15,10" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style x:Key="SecondaryButtonStyle" TargetType="Button"
+           BasedOn="{StaticResource PrimaryButtonStyle}">
+      <Setter Property="Background" Value="#1A2631" />
+      <Setter Property="Foreground" Value="#E9EFF5" />
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#E8EEF3" />
+      <Setter Property="Background" Value="#111923" />
+      <Setter Property="Padding" Value="18,10" />
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="22">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="14" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="14" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <StackPanel>
+      <TextBlock Text="전투·이미지·보상 설정" FontSize="21" FontWeight="Bold" />
+      <TextBlock Text="숫자와 이미지를 바꾸면 다음 전투부터 OBS 오버레이에 적용됩니다."
+                 Margin="0,5,0,0" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+    </StackPanel>
+
+    <TabControl Grid.Row="2" x:Name="SettingsTabs" Background="#0D141D"
+                BorderBrush="{StaticResource LineBrush}">
+      <TabItem Header="전투 수치">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <Grid Margin="22">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="180" />
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="32" />
+              <ColumnDefinition Width="190" />
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.ColumnSpan="6" Text="화면과 예약 구역" FontSize="15" FontWeight="Bold" />
+            <TextBlock Grid.Row="1" Text="OBS 화면 너비" Margin="0,17,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="CanvasWidthBox" Margin="0,14,0,0" />
+            <TextBlock Grid.Row="1" Grid.Column="3" Text="OBS 화면 높이" Margin="0,17,0,0"
+                       VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="4" x:Name="CanvasHeightBox" Margin="0,14,0,0" />
+
+            <TextBlock Grid.Row="2" Text="우측 하단 예약 너비" Margin="0,12,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="ReserveWidthBox" Margin="0,9,0,0" />
+            <TextBlock Grid.Row="2" Grid.Column="3" Text="우측 하단 예약 높이" Margin="0,12,0,0"
+                       VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="4" x:Name="ReserveHeightBox" Margin="0,9,0,0" />
+
+            <Separator Grid.Row="3" Grid.ColumnSpan="6" Margin="0,22,0,18"
+                       Background="{StaticResource LineBrush}" />
+            <TextBlock Grid.Row="4" Grid.ColumnSpan="6" Text="캐릭터와 충돌" FontSize="15" FontWeight="Bold" />
+
+            <TextBlock Grid.Row="5" Text="최대 체력" Margin="0,17,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="5" Grid.Column="1" x:Name="MaxHealthBox" Margin="0,14,0,0" />
+            <TextBlock Grid.Row="5" Grid.Column="3" Text="충돌 피해 최소 / 최대" Margin="0,17,0,0"
+                       VerticalAlignment="Center" />
+            <Grid Grid.Row="5" Grid.Column="4" Margin="0,14,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="DamageMinBox" />
+              <TextBox Grid.Column="2" x:Name="DamageMaxBox" />
+            </Grid>
+
+            <TextBlock Grid.Row="6" Text="이동 속도" Margin="0,12,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="6" Grid.Column="1" x:Name="MoveSpeedBox" Margin="0,9,0,0" />
+            <TextBlock Grid.Row="6" Grid.Column="3" Text="중력" Margin="0,12,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="6" Grid.Column="4" x:Name="GravityBox" Margin="0,9,0,0" />
+
+            <TextBlock Grid.Row="7" Text="캐릭터 너비 / 높이" Margin="0,12,0,0"
+                       VerticalAlignment="Center" />
+            <Grid Grid.Row="7" Grid.Column="1" Margin="0,9,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="FighterWidthBox" />
+              <TextBox Grid.Column="2" x:Name="FighterHeightBox" />
+            </Grid>
+            <TextBlock Grid.Row="7" Grid.Column="3" Text="채팅 표시 글자 수" Margin="0,12,0,0"
+                       VerticalAlignment="Center" />
+            <TextBox Grid.Row="7" Grid.Column="4" x:Name="ChatLengthBox" Margin="0,9,0,0" />
+
+            <TextBlock Grid.Row="8" Text="공중 블록 개수" Margin="0,12,0,0" VerticalAlignment="Center" />
+            <TextBox Grid.Row="8" Grid.Column="1" x:Name="PlatformCountBox" Margin="0,9,0,0" />
+            <TextBlock Grid.Row="8" Grid.Column="3" Text="블록 너비 / 높이" Margin="0,12,0,0"
+                       VerticalAlignment="Center" />
+            <Grid Grid.Row="8" Grid.Column="4" Margin="0,9,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="PlatformWidthBox" />
+              <TextBox Grid.Column="2" x:Name="PlatformHeightBox" />
+            </Grid>
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="기본 이미지">
+        <Grid Margin="24">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="140" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="12" />
+            <ColumnDefinition Width="84" />
+            <ColumnDefinition Width="8" />
+            <ColumnDefinition Width="74" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <TextBlock Grid.ColumnSpan="6"
+                     Text="PNG, JPG, GIF, WEBP · 파일당 최대 20MB · 비워두면 기본 도형을 사용합니다."
+                     Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+
+          <TextBlock Grid.Row="1" Text="아바타 이미지" Margin="0,23,0,0" VerticalAlignment="Center" />
+          <TextBox Grid.Row="1" Grid.Column="1" x:Name="AvatarImageBox" Margin="0,18,0,0"
+                   IsReadOnly="True" />
+          <Button Grid.Row="1" Grid.Column="3" Content="선택" Click="BrowseAvatar_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,18,0,0" />
+          <Button Grid.Row="1" Grid.Column="5" Content="지우기" Click="ClearAvatar_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,18,0,0" />
+
+          <TextBlock Grid.Row="2" Text="바닥·블록 타일" Margin="0,17,0,0" VerticalAlignment="Center" />
+          <TextBox Grid.Row="2" Grid.Column="1" x:Name="TileImageBox" Margin="0,12,0,0"
+                   IsReadOnly="True" />
+          <Button Grid.Row="2" Grid.Column="3" Content="선택" Click="BrowseTile_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,12,0,0" />
+          <Button Grid.Row="2" Grid.Column="5" Content="지우기" Click="ClearTile_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,12,0,0" />
+
+          <TextBlock Grid.Row="3" Text="선택 배경 이미지" Margin="0,17,0,0" VerticalAlignment="Center" />
+          <TextBox Grid.Row="3" Grid.Column="1" x:Name="BackgroundImageBox" Margin="0,12,0,0"
+                   IsReadOnly="True" />
+          <Button Grid.Row="3" Grid.Column="3" Content="선택" Click="BrowseBackground_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,12,0,0" />
+          <Button Grid.Row="3" Grid.Column="5" Content="지우기" Click="ClearBackground_Click"
+                  Style="{StaticResource SecondaryButtonStyle}" Margin="0,12,0,0" />
+
+          <Border Grid.Row="4" Grid.ColumnSpan="6" Background="#101B25"
+                  BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                  CornerRadius="12" Padding="18" Margin="0,24,0,0" VerticalAlignment="Top">
+            <TextBlock Text="OBS에서 배경을 투명하게 쓰려면 배경 이미지를 비워 두세요.&#x0a;아바타와 타일 이미지는 저장 시 앱 데이터 폴더로 복사되므로 원본을 옮겨도 됩니다."
+                       Foreground="#AFC0CC" TextWrapping="Wrap" LineHeight="21" />
+          </Border>
+        </Grid>
+      </TabItem>
+
+      <TabItem Header="보상 아이템">
+        <Grid Margin="22">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="18" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <ListBox x:Name="RewardList" ItemsSource="{Binding RewardEditors}"
+                   DisplayMemberPath="DisplayText" SelectionChanged="RewardList_SelectionChanged"
+                   Background="#0B1119" Foreground="#F3F6FA"
+                   BorderBrush="{StaticResource LineBrush}" Padding="5" />
+          <StackPanel Grid.Column="2">
+            <TextBlock Text="아이템 이름" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+            <TextBox x:Name="RewardNameBox" Margin="0,6,0,0" />
+            <TextBlock Text="장착 슬롯" Foreground="{StaticResource MutedBrush}"
+                       FontSize="11" Margin="0,14,0,0" />
+            <ComboBox x:Name="RewardSlotCombo" Margin="0,6,0,0" />
+            <TextBlock Text="아이템 이미지" Foreground="{StaticResource MutedBrush}"
+                       FontSize="11" Margin="0,14,0,0" />
+            <Grid Margin="0,6,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="9" />
+                <ColumnDefinition Width="86" />
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="RewardImageBox" IsReadOnly="True" />
+              <Button Grid.Column="2" Content="이미지 선택" Click="BrowseReward_Click"
+                      Style="{StaticResource SecondaryButtonStyle}" />
+            </Grid>
+            <CheckBox x:Name="ActiveRewardCheck" Content="다음 전투의 승리 보상으로 사용"
+                      Foreground="#C9D4DD" Margin="2,13,0,0" />
+            <TextBlock Text="별표 표시된 아이템이 다음 승리 보상입니다. 같은 슬롯이면 새 아이템이 바로 장착됩니다."
+                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                       Margin="0,15,0,0" LineHeight="18" />
+          </StackPanel>
+          <Grid Grid.Row="1" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="8" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button Content="새 아이템" Click="NewReward_Click" Style="{StaticResource SecondaryButtonStyle}" />
+            <Button Grid.Column="2" Content="선택 삭제" Click="DeleteReward_Click"
+                    Style="{StaticResource SecondaryButtonStyle}" />
+          </Grid>
+          <Button Grid.Row="1" Grid.Column="2" Content="목록에 추가 / 수정" Click="ApplyReward_Click"
+                  Style="{StaticResource PrimaryButtonStyle}" Margin="0,12,0,0" />
+        </Grid>
+      </TabItem>
+
+      <TabItem Header="영구 장비 편집">
+        <Grid Margin="24">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="150" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+
+          <TextBlock Text="시청자" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" x:Name="ProfileCombo" DisplayMemberPath="DisplayText"
+                    SelectionChanged="ProfileCombo_SelectionChanged" />
+          <TextBlock Grid.Row="1" Text="장착 슬롯" Margin="0,17,0,0" VerticalAlignment="Center" />
+          <ComboBox Grid.Row="1" Grid.Column="1" x:Name="EquipmentSlotCombo" Margin="0,12,0,0"
+                    SelectionChanged="EquipmentSlot_SelectionChanged" />
+          <TextBlock Grid.Row="2" Text="장착 아이템" Margin="0,17,0,0" VerticalAlignment="Center" />
+          <ComboBox Grid.Row="2" Grid.Column="1" x:Name="EquipmentRewardCombo"
+                    DisplayMemberPath="DisplayText" Margin="0,12,0,0" />
+          <Grid Grid.Row="3" Grid.Column="1" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="10" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button Content="선택 아이템 장착" Click="EquipReward_Click"
+                    Style="{StaticResource PrimaryButtonStyle}" />
+            <Button Grid.Column="2" Content="이 슬롯 해제" Click="UnequipReward_Click"
+                    Style="{StaticResource SecondaryButtonStyle}" />
+          </Grid>
+          <Border Grid.Row="4" Grid.ColumnSpan="2" Background="#101B25"
+                  BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                  CornerRadius="12" Padding="18" Margin="0,22,0,0" VerticalAlignment="Top">
+            <TextBlock x:Name="EquipmentSummaryText"
+                       Text="승리 기록이 생기면 이곳에서 시청자의 영구 장비를 수정할 수 있습니다."
+                       Foreground="#B8C6D1" TextWrapping="Wrap" LineHeight="21" />
+          </Border>
+        </Grid>
+      </TabItem>
+    </TabControl>
+
+    <Grid Grid.Row="4">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="10" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBlock x:Name="ValidationText" Foreground="#FF9BA8" VerticalAlignment="Center"
+                 TextWrapping="Wrap" />
+      <Button Grid.Column="1" Content="취소" IsCancel="True"
+              Style="{StaticResource SecondaryButtonStyle}" MinWidth="100" />
+      <Button Grid.Column="3" Content="저장" Click="Save_Click"
+              Style="{StaticResource PrimaryButtonStyle}" MinWidth="120" />
+    </Grid>
+  </Grid>
+</Window>

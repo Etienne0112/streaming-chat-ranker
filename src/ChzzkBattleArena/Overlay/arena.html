@@ -1,0 +1,1958 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>치지직 채팅 배틀 아레나</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+    body { font-family: "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="arena" width="1920" height="1080" aria-label="채팅 배틀 아레나"></canvas>
+  <script>
+    (() => {
+      "use strict";
+
+      const BITMAP_WIDTH = 1920;
+      const BITMAP_HEIGHT = 1080;
+      const FIXED_STEP = 1 / 60;
+      const MAX_STEPS_PER_FRAME = 8;
+      const POLL_INTERVAL_MS = 400;
+      const PROGRESS_HEARTBEAT_INTERVAL_MS = 2000;
+      const CHAT_VISIBLE_MS = 6000;
+      const COLLISION_COOLDOWN_TICKS = 26;
+      const HIT_FLASH_TICKS = 9;
+      const RESULT_GRACE_TICKS = 30;
+      const DEFAULT_SEED = 0x71c84a2d;
+      const PROGRESS_STORAGE_PREFIX = "chzzk-battle-arena-progress-v2:";
+      const PROGRESS_SAVE_INTERVAL_TICKS = 300;
+      const TEAM_PALETTE = [
+        "#56b4ff", "#ff6b8a", "#ffd166", "#7ee787",
+        "#c792ea", "#ff9f43", "#58d6c7", "#f78fb3"
+      ];
+      const SLOT_ORDER = new Map([
+        ["pants", 10], ["바지", 10],
+        ["tshirt", 20], ["shirt", 20], ["티셔츠", 20],
+        ["neck", 30], ["목", 30],
+        ["ears", 40], ["ear", 40], ["귀", 40],
+        ["head", 50], ["hair", 50], ["머리", 50],
+        ["eyes", 60], ["eye", 60], ["눈", 60],
+        ["nose", 70], ["코", 70],
+        ["mouth", 80], ["입", 80]
+      ]);
+
+      const canvas = document.getElementById("arena");
+      const context = canvas.getContext("2d", { alpha: true });
+      const imageCache = new Map();
+      const submittedBattles = new Set();
+      const resultSubmissionState = new Map();
+
+      let latestState = null;
+      let simulation = null;
+      let polling = false;
+      let progressHeartbeatInFlight = false;
+      let lastProgressHeartbeatBattleId = "";
+      let lastProgressHeartbeatTick = -1;
+      let lastFrameTime = performance.now();
+      let accumulator = 0;
+
+      class DeterministicRandom {
+        constructor(seed) {
+          this.state = (seed >>> 0) || DEFAULT_SEED;
+        }
+
+        next() {
+          let value = this.state = (this.state + 0x6d2b79f5) | 0;
+          value = Math.imul(value ^ (value >>> 15), value | 1);
+          value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+          return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+        }
+
+        range(minimum, maximum) {
+          return minimum + ((maximum - minimum) * this.next());
+        }
+
+        integer(minimum, maximum) {
+          return Math.floor(this.range(minimum, maximum + 1));
+        }
+      }
+
+      function property(object, name, fallback) {
+        if (!object || typeof object !== "object") {
+          return fallback;
+        }
+        if (Object.prototype.hasOwnProperty.call(object, name)) {
+          return object[name];
+        }
+        const wanted = name.toLocaleLowerCase("en-US");
+        for (const key of Object.keys(object)) {
+          if (key.toLocaleLowerCase("en-US") === wanted) {
+            return object[key];
+          }
+        }
+        return fallback;
+      }
+
+      function finiteNumber(value, fallback, minimum, maximum) {
+        const number = Number(value);
+        if (!Number.isFinite(number)) {
+          return fallback;
+        }
+        return Math.min(maximum, Math.max(minimum, number));
+      }
+
+      function integer(value, fallback, minimum, maximum) {
+        return Math.round(finiteNumber(value, fallback, minimum, maximum));
+      }
+
+      function firstDefined(...values) {
+        return values.find(value => value !== undefined && value !== null);
+      }
+
+      function scaledFinite(value, divisor) {
+        const number = Number(value);
+        return Number.isFinite(number) ? number / divisor : undefined;
+      }
+
+      function booleanValue(value, fallback = false) {
+        if (typeof value === "boolean") {
+          return value;
+        }
+        if (typeof value === "string") {
+          if (value.toLocaleLowerCase("en-US") === "true") {
+            return true;
+          }
+          if (value.toLocaleLowerCase("en-US") === "false") {
+            return false;
+          }
+        }
+        return value === undefined || value === null ? fallback : Boolean(value);
+      }
+
+      function text(value, fallback = "", maximumLength = 256) {
+        if (value === null || value === undefined) {
+          return fallback;
+        }
+        return Array.from(String(value)).slice(0, maximumLength).join("");
+      }
+
+      function safeColor(value, fallback) {
+        const candidate = text(value, "", 32).trim();
+        return /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(candidate)
+          ? candidate
+          : fallback;
+      }
+
+      function safeImageUrl(value) {
+        const candidate = text(value, "", 2_100_000).trim();
+        if (!candidate) {
+          return "";
+        }
+        if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(candidate)) {
+          return candidate;
+        }
+        try {
+          if (/^[^/\\]+?\.(?:png|jpe?g|gif|webp)$/i.test(candidate)) {
+            return new URL(`/assets/${encodeURIComponent(candidate)}`, window.location.origin).href;
+          }
+          const parsed = new URL(candidate, window.location.href);
+          return parsed.protocol === "http:" || parsed.protocol === "https:"
+            ? parsed.href
+            : "";
+        } catch {
+          return "";
+        }
+      }
+
+      function hash32(value) {
+        let hash = 0x811c9dc5;
+        for (const character of String(value)) {
+          hash ^= character.codePointAt(0);
+          hash = Math.imul(hash, 0x01000193);
+        }
+        return hash >>> 0;
+      }
+
+      function progressStorageKey(battleId) {
+        return `${PROGRESS_STORAGE_PREFIX}${battleId}`;
+      }
+
+      function battleRosterSignature(state) {
+        return `${state.seed}:${state.mode}:${state.participants.map(participant => participant.id).join("\u0001")}`;
+      }
+
+      function clearSavedProgress(battleId) {
+        if (!battleId) {
+          return;
+        }
+        try {
+          window.localStorage.removeItem(progressStorageKey(battleId));
+        } catch {
+          // OBS can disable browser storage; the live battle still continues in memory.
+        }
+      }
+
+      function clearOtherSavedProgress(currentBattleId) {
+        try {
+          for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+            const key = window.localStorage.key(index);
+            if (
+              key?.startsWith(PROGRESS_STORAGE_PREFIX)
+              && key !== progressStorageKey(currentBattleId)
+            ) {
+              window.localStorage.removeItem(key);
+            }
+          }
+        } catch {
+          // Browser storage is an optional recovery aid.
+        }
+      }
+
+      function saveSimulationProgress(force = false) {
+        if (!simulation || (!force && simulation.tick % PROGRESS_SAVE_INTERVAL_TICKS !== 0)) {
+          return;
+        }
+        try {
+          const recentCollisionTicks = Array.from(simulation.collisionTicks.entries())
+            .filter(([, tick]) =>
+              simulation.tick - tick <= simulation.state.config.collisionCooldownTicks)
+            .map(([pairKey, tick]) => {
+              const [leftIndex, rightIndex] = pairKey.split(":").map(Number);
+              return [leftIndex, rightIndex, simulation.tick - tick];
+            });
+          const progress = {
+            version: 2,
+            battleId: simulation.battleId,
+            seed: simulation.state.seed,
+            rosterSignature: battleRosterSignature(simulation.state),
+            tick: simulation.tick,
+            randomState: simulation.random.state >>> 0,
+            deathSequence: simulation.deathSequence,
+            finished: simulation.finished,
+            result: simulation.result,
+            collisionTicks: recentCollisionTicks,
+            fighters: simulation.fighters.map(fighter => ({
+              id: fighter.id,
+              x: fighter.x,
+              y: fighter.y,
+              vx: fighter.vx,
+              vy: fighter.vy,
+              health: fighter.health,
+              alive: fighter.alive,
+              grounded: fighter.grounded,
+              hitUntilTick: fighter.hitUntilTick,
+              deathTick: fighter.deathTick,
+              deathOrder: fighter.deathOrder
+            }))
+          };
+          window.localStorage.setItem(
+            progressStorageKey(simulation.battleId),
+            JSON.stringify(progress)
+          );
+        } catch {
+          // Storage quota or privacy settings must never interrupt the animation.
+        }
+      }
+
+      function restoreSimulationProgress(state) {
+        let saved;
+        try {
+          saved = JSON.parse(window.localStorage.getItem(progressStorageKey(state.battleId)) || "null");
+        } catch {
+          clearSavedProgress(state.battleId);
+          return;
+        }
+        if (
+          !saved
+          || saved.version !== 2
+          || saved.battleId !== state.battleId
+          || Number(saved.seed) !== state.seed
+          || saved.rosterSignature !== battleRosterSignature(state)
+          || !Array.isArray(saved.fighters)
+          || saved.fighters.length !== simulation.fighters.length
+        ) {
+          clearSavedProgress(state.battleId);
+          return;
+        }
+
+        const savedById = new Map(saved.fighters.map(fighter => [text(fighter?.id, "", 128), fighter]));
+        if (simulation.fighters.some(fighter => !savedById.has(fighter.id))) {
+          clearSavedProgress(state.battleId);
+          return;
+        }
+
+        const maximumTick = state.config.maximumBattleTicks + RESULT_GRACE_TICKS;
+        simulation.tick = integer(saved.tick, 0, 0, maximumTick);
+        simulation.random.state = integer(saved.randomState, state.seed, 0, 0xffffffff) >>> 0;
+        simulation.deathSequence = integer(
+          saved.deathSequence,
+          0,
+          0,
+          simulation.fighters.length
+        );
+        for (const fighter of simulation.fighters) {
+          const restored = savedById.get(fighter.id);
+          fighter.x = finiteNumber(
+            restored.x,
+            fighter.x,
+            -fighter.width,
+            state.config.worldWidth
+          );
+          fighter.y = finiteNumber(
+            restored.y,
+            fighter.y,
+            -state.config.worldHeight,
+            state.config.worldHeight + fighter.height
+          );
+          fighter.vx = finiteNumber(restored.vx, fighter.vx, -5000, 5000);
+          fighter.vy = finiteNumber(restored.vy, fighter.vy, -10000, 10000);
+          fighter.health = finiteNumber(restored.health, fighter.health, 0, fighter.maxHealth);
+          fighter.alive = booleanValue(restored.alive, fighter.health > 0) && fighter.health > 0;
+          fighter.grounded = booleanValue(restored.grounded, false);
+          fighter.hitUntilTick = integer(
+            restored.hitUntilTick,
+            -1,
+            -1,
+            maximumTick + HIT_FLASH_TICKS
+          );
+          fighter.deathTick = integer(restored.deathTick, -1, -1, maximumTick);
+          fighter.deathOrder = integer(
+            restored.deathOrder,
+            -1,
+            -1,
+            simulation.fighters.length
+          );
+        }
+
+        simulation.collisionTicks = new Map();
+        if (Array.isArray(saved.collisionTicks)) {
+          for (const entry of saved.collisionTicks) {
+            if (!Array.isArray(entry) || entry.length !== 3) {
+              continue;
+            }
+            const leftIndex = integer(entry[0], -1, -1, simulation.fighters.length - 1);
+            const rightIndex = integer(entry[1], -1, -1, simulation.fighters.length - 1);
+            const age = integer(
+              entry[2],
+              simulation.state.config.collisionCooldownTicks + 1,
+              0,
+              simulation.state.config.collisionCooldownTicks + 1
+            );
+            if (leftIndex < 0 || rightIndex <= leftIndex ||
+                age > simulation.state.config.collisionCooldownTicks) {
+              continue;
+            }
+            simulation.collisionTicks.set(
+              `${leftIndex}:${rightIndex}`,
+              simulation.tick - age
+            );
+          }
+        }
+        const savedResult = saved.result && typeof saved.result === "object"
+          && text(saved.result.battleId, "", 128) === state.battleId
+          ? saved.result
+          : null;
+        simulation.finished = booleanValue(saved.finished, false) && savedResult !== null;
+        simulation.result = simulation.finished ? savedResult : null;
+      }
+
+      function compareText(left, right) {
+        return left === right ? 0 : left < right ? -1 : 1;
+      }
+
+      function normalizedMode(value) {
+        const mode = text(value, "ffa", 24).trim().toLocaleLowerCase("en-US");
+        return mode.includes("team") || mode.includes("팀") ? "team" : "ffa";
+      }
+
+      function normalizedSlot(value) {
+        return text(value, "", 32)
+          .trim()
+          .toLocaleLowerCase("en-US")
+          .replace(/[\s_-]+/g, "");
+      }
+
+      function normalizeEquipment(rawEquipment) {
+        const entries = Array.isArray(rawEquipment)
+          ? rawEquipment.map(item => [property(item, "slot", ""), item])
+          : rawEquipment && typeof rawEquipment === "object"
+            ? Object.entries(rawEquipment)
+            : [];
+        const newestBySlot = new Map();
+        for (const [dictionarySlot, rawItem] of entries.slice(0, 64)) {
+          const slot = normalizedSlot(property(rawItem, "slot", dictionarySlot));
+          const imageUrl = safeImageUrl(
+            property(rawItem, "imageUrl", property(rawItem, "imageFile", ""))
+          );
+          if (slot && SLOT_ORDER.has(slot)) {
+            newestBySlot.set(slot, { slot, imageUrl });
+          }
+        }
+        return Array.from(newestBySlot.values())
+          .sort((left, right) => SLOT_ORDER.get(left.slot) - SLOT_ORDER.get(right.slot));
+      }
+
+      function normalizeState(rawState) {
+        const rawSession = property(rawState, "session", {});
+        const rawBattle = property(rawSession, "battle", {});
+        const battleConfig = property(rawBattle, "config", null);
+        const rawConfig = battleConfig && typeof battleConfig === "object"
+          ? battleConfig
+          : property(rawState, "config", {});
+        const rawLayout = property(rawConfig, "layout", {});
+        const rawPhysics = property(rawConfig, "physics", {});
+        const rawAvatar = property(rawConfig, "avatar", {});
+        const rawAssets = property(rawConfig, "assets", {});
+
+        const worldWidth = integer(
+          firstDefined(property(rawConfig, "canvasWidth", undefined), property(rawLayout, "width", undefined)),
+          BITMAP_WIDTH,
+          640,
+          3840
+        );
+        const worldHeight = integer(
+          firstDefined(property(rawConfig, "canvasHeight", undefined), property(rawLayout, "height", undefined)),
+          BITMAP_HEIGHT,
+          360,
+          2160
+        );
+        const rawConfiguredPlatforms = property(rawConfig, "platforms", undefined);
+        const configuredPlatforms = Array.isArray(rawConfiguredPlatforms)
+          ? rawConfiguredPlatforms
+          : [];
+        const firstConfiguredPlatform = Array.isArray(configuredPlatforms)
+          ? configuredPlatforms.find(item => !booleanValue(property(item, "isGround", false)))
+          : null;
+        const firstConfiguredGround = Array.isArray(configuredPlatforms)
+          ? configuredPlatforms.find(item => booleanValue(property(item, "isGround", false)))
+          : null;
+        const platformHeight = finiteNumber(
+          firstDefined(
+            property(rawConfig, "platformHeight", undefined),
+            property(firstConfiguredPlatform, "height", undefined),
+            property(firstConfiguredGround, "height", undefined)
+          ),
+          44,
+          8,
+          256
+        );
+        const damageMin = integer(
+          firstDefined(
+            property(rawConfig, "damageMin", undefined),
+            property(rawPhysics, "minimumCollisionDamage", undefined)
+          ),
+          8,
+          1,
+          100000
+        );
+        const damageMax = integer(
+          firstDefined(
+            property(rawConfig, "damageMax", undefined),
+            property(rawPhysics, "maximumCollisionDamage", undefined)
+          ),
+          20,
+          damageMin,
+          100000
+        );
+        const configuredMoveSpeed = Number(property(rawConfig, "moveSpeed", NaN));
+        const minimumSpeed = finiteNumber(
+          firstDefined(
+            property(rawConfig, "minMoveSpeed", undefined),
+            property(rawPhysics, "minimumHorizontalSpeed", undefined),
+            Number.isFinite(configuredMoveSpeed) ? configuredMoveSpeed * 0.88 : undefined
+          ),
+          110,
+          10,
+          1200
+        );
+        const maximumSpeed = finiteNumber(
+          firstDefined(
+            property(rawConfig, "maxMoveSpeed", undefined),
+            property(rawPhysics, "maximumHorizontalSpeed", undefined),
+            Number.isFinite(configuredMoveSpeed) ? configuredMoveSpeed : undefined
+          ),
+          160,
+          minimumSpeed,
+          1200
+        );
+        const config = {
+          worldWidth,
+          worldHeight,
+          maxHealth: integer(
+            firstDefined(property(rawConfig, "maxHealth", undefined), property(rawAvatar, "maximumHealth", undefined)),
+            100,
+            1,
+            100000
+          ),
+          damageMin,
+          damageMax,
+          minimumSpeed,
+          maximumSpeed,
+          moveSpeed: finiteNumber(
+            property(rawConfig, "moveSpeed", (minimumSpeed + maximumSpeed) / 2),
+            (minimumSpeed + maximumSpeed) / 2,
+            10,
+            1200
+          ),
+          gravity: finiteNumber(
+            firstDefined(property(rawConfig, "gravity", undefined), property(rawPhysics, "gravity", undefined)),
+            980,
+            0,
+            10000
+          ),
+          fighterWidth: finiteNumber(
+            firstDefined(property(rawConfig, "fighterWidth", undefined), property(rawAvatar, "width", undefined)),
+            64,
+            16,
+            256
+          ),
+          fighterHeight: finiteNumber(
+            firstDefined(property(rawConfig, "fighterHeight", undefined), property(rawAvatar, "height", undefined)),
+            78,
+            16,
+            256
+          ),
+          platformCount: integer(
+            property(rawConfig, "platformCount", Array.isArray(rawConfiguredPlatforms)
+              ? rawConfiguredPlatforms.filter(item => !booleanValue(property(item, "isGround", false))).length
+              : 9),
+            9,
+            0,
+            36
+          ),
+          chatMaxLength: integer(
+            firstDefined(
+              property(rawConfig, "chatMaxLength", undefined),
+              property(rawAvatar, "maximumChatCharacters", undefined)
+            ),
+            24,
+            1,
+            100
+          ),
+          chatVisibleMs: integer(
+            firstDefined(
+              property(rawConfig, "chatVisibleMs", undefined),
+              property(rawConfig, "chatDisplayMilliseconds", undefined),
+              property(rawAvatar, "chatDisplayMilliseconds", undefined)
+            ),
+            CHAT_VISIBLE_MS,
+            250,
+            60000
+          ),
+          collisionCooldownTicks: integer(
+            firstDefined(
+              property(rawConfig, "collisionCooldownTicks", undefined),
+              scaledFinite(property(rawConfig, "collisionCooldownMilliseconds", NaN), FIXED_STEP * 1000),
+              scaledFinite(property(rawPhysics, "collisionCooldownMilliseconds", NaN), FIXED_STEP * 1000)
+            ),
+            COLLISION_COOLDOWN_TICKS,
+            1,
+            600
+          ),
+          maximumBattleTicks: integer(
+            firstDefined(
+              property(rawConfig, "maximumBattleTicks", undefined),
+              scaledFinite(property(rawConfig, "maximumBattleSeconds", NaN), FIXED_STEP),
+              scaledFinite(property(rawPhysics, "maximumBattleSeconds", NaN), FIXED_STEP)
+            ),
+            600 / FIXED_STEP,
+            60,
+            3600 / FIXED_STEP
+          ),
+          avatarUrl: safeImageUrl(
+            firstDefined(property(rawConfig, "avatarUrl", undefined), property(rawAssets, "avatarBaseImageFile", ""))
+          ),
+          tileUrl: safeImageUrl(
+            firstDefined(property(rawConfig, "tileUrl", undefined), property(rawAssets, "tileImageFile", ""))
+          ),
+          backgroundUrl: safeImageUrl(
+            firstDefined(property(rawConfig, "backgroundUrl", undefined), property(rawAssets, "backgroundImageFile", ""))
+          ),
+          platformWidth: finiteNumber(
+            firstDefined(
+              property(rawConfig, "platformWidth", undefined),
+              property(firstConfiguredPlatform, "width", undefined)
+            ),
+            250,
+            32,
+            worldWidth
+          ),
+          platformHeight,
+          platforms: Array.isArray(configuredPlatforms)
+            ? configuredPlatforms.slice(0, 80).map((item, index) => ({
+              id: text(property(item, "id", `platform-${index}`), `platform-${index}`, 64),
+              x: finiteNumber(property(item, "x", 0), 0, 0, worldWidth),
+              y: finiteNumber(property(item, "y", 0), 0, 0, worldHeight),
+              width: finiteNumber(property(item, "width", 240), 240, 1, worldWidth),
+              height: finiteNumber(property(item, "height", platformHeight), platformHeight, 1, worldHeight),
+              isGround: booleanValue(property(item, "isGround", false)),
+              tileUrl: safeImageUrl(
+                firstDefined(property(item, "tileUrl", undefined), property(item, "tileImageFile", ""))
+              )
+            })).filter(item => item.x < worldWidth && item.y < worldHeight)
+            : []
+        };
+
+        const rawReserve = property(
+          rawState,
+          "reserve",
+          property(rawLayout, "reservedArea", {})
+        );
+        const reserveWidth = finiteNumber(property(rawReserve, "width", 300), 300, 0, worldWidth);
+        const reserveHeight = finiteNumber(property(rawReserve, "height", 300), 300, 0, worldHeight);
+        const reserve = {
+          x: finiteNumber(property(rawReserve, "x", worldWidth - reserveWidth), worldWidth - reserveWidth, 0, worldWidth),
+          y: finiteNumber(property(rawReserve, "y", worldHeight - reserveHeight), worldHeight - reserveHeight, 0, worldHeight),
+          width: reserveWidth,
+          height: reserveHeight
+        };
+        reserve.width = Math.min(reserve.width, worldWidth - reserve.x);
+        reserve.height = Math.min(reserve.height, worldHeight - reserve.y);
+
+        const participants = [];
+        const seenParticipantIds = new Set();
+        const rawParticipants = property(
+          rawState,
+          "participants",
+          property(rawBattle, "fighters", [])
+        );
+        if (Array.isArray(rawParticipants)) {
+          rawParticipants.slice(0, 500).forEach((rawParticipant, index) => {
+            const id = text(
+              firstDefined(
+                property(rawParticipant, "id", undefined),
+                property(rawParticipant, "userId", undefined)
+              ),
+              `participant-${index + 1}`,
+              128
+            );
+            if (!id || seenParticipantIds.has(id)) {
+              return;
+            }
+            seenParticipantIds.add(id);
+            participants.push({
+              id,
+              nickname: text(property(rawParticipant, "nickname", "익명"), "익명", 48) || "익명",
+              team: text(
+                firstDefined(property(rawParticipant, "team", undefined), property(rawParticipant, "teamId", "")),
+                "",
+                48
+              ),
+              teamColor: safeColor(property(rawParticipant, "teamColor", ""), ""),
+              lastChat: text(property(rawParticipant, "lastChat", ""), "", 500),
+              equipment: normalizeEquipment(property(rawParticipant, "equipment", [])),
+              spawnX: Number(property(rawParticipant, "spawnX", NaN)),
+              spawnY: Number(property(rawParticipant, "spawnY", NaN)),
+              initialDirection: Number(property(rawParticipant, "initialDirection", NaN)),
+              maximumHealth: Number(
+                firstDefined(
+                  property(rawParticipant, "maximumHealth", undefined),
+                  property(rawParticipant, "maxHealth", NaN)
+                )
+              ),
+              currentHealth: Number(
+                firstDefined(
+                  property(rawParticipant, "currentHealth", undefined),
+                  property(rawParticipant, "health", NaN)
+                )
+              )
+            });
+          });
+        }
+        participants.sort((left, right) => compareText(left.id, right.id));
+
+        const chatEvents = [];
+        const rawChatEvents = property(rawState, "chatEvents", property(rawBattle, "chatEvents", []));
+        if (Array.isArray(rawChatEvents)) {
+          rawChatEvents.slice(-1000).forEach((rawEvent, index) => {
+            const userId = text(property(rawEvent, "userId", ""), "", 128);
+            if (!userId) {
+              return;
+            }
+            chatEvents.push({
+              id: text(property(rawEvent, "id", `event-${index}`), `event-${index}`, 128),
+              userId,
+              text: text(property(rawEvent, "text", ""), "", 500)
+            });
+          });
+        }
+
+        const battleId = text(
+          firstDefined(property(rawState, "battleId", undefined), property(rawBattle, "battleId", "battle")),
+          "battle",
+          128
+        ) || "battle";
+        const rawSeed = Number(
+          firstDefined(property(rawState, "seed", undefined), property(rawBattle, "seed", NaN))
+        );
+        const seed = Number.isFinite(rawSeed)
+          ? (Math.trunc(rawSeed) >>> 0) || DEFAULT_SEED
+          : hash32(battleId) || DEFAULT_SEED;
+
+        return {
+          revision: property(rawState, "revision", 0),
+          phase: text(
+            firstDefined(
+              property(rawState, "phase", undefined),
+              property(rawSession, "phase", undefined),
+              property(rawBattle, "phase", "idle")
+            ),
+            "idle",
+            24
+          ).trim().toLocaleLowerCase("en-US"),
+          battleId,
+          seed,
+          mode: normalizedMode(
+            firstDefined(property(rawState, "mode", undefined), property(rawBattle, "mode", "ffa"))
+          ),
+          teamCount: integer(
+            firstDefined(property(rawState, "teamCount", undefined), property(rawBattle, "teamCount", 2)),
+            2,
+            2,
+            32
+          ),
+          reserve,
+          config,
+          participants,
+          chatEvents
+        };
+      }
+
+      function rectanglesOverlap(left, right) {
+        return left.x < right.x + right.width
+          && left.x + left.width > right.x
+          && left.y < right.y + right.height
+          && left.y + left.height > right.y;
+      }
+
+      function inflated(rectangle, amount) {
+        return {
+          x: rectangle.x - amount,
+          y: rectangle.y - amount,
+          width: rectangle.width + (amount * 2),
+          height: rectangle.height + (amount * 2)
+        };
+      }
+
+      function reserveEnabled(state) {
+        return state.reserve.width > 0 && state.reserve.height > 0;
+      }
+
+      function floorTop(state) {
+        const groundYValues = state.config.platforms
+          .filter(platform => platform.isGround)
+          .map(platform => platform.y);
+        return groundYValues.length > 0
+          ? Math.min(...groundYValues)
+          : state.config.worldHeight - state.config.platformHeight;
+      }
+
+      function createPlatforms(state, random) {
+        const { config, reserve } = state;
+        const configured = config.platforms
+          .filter(platform => !platform.isGround)
+          .map(platform => ({ ...platform }));
+        if (configured.length > 0) {
+          return configured.sort((left, right) => left.y - right.y || left.x - right.x);
+        }
+
+        const platforms = [];
+        const floorY = floorTop(state);
+        const maximumY = Math.max(90, floorY - config.fighterHeight - 100);
+
+        for (let index = 0; index < config.platformCount; index += 1) {
+          let platform = null;
+          for (let attempt = 0; attempt < 80; attempt += 1) {
+            const width = Math.min(
+              config.worldWidth - 40,
+              config.platformWidth * random.range(0.72, 1.18)
+            );
+            const candidate = {
+              x: random.range(20, Math.max(21, config.worldWidth - width - 20)),
+              y: random.range(110, maximumY),
+              width,
+              height: config.platformHeight,
+              tileUrl: ""
+            };
+            if (reserveEnabled(state) && rectanglesOverlap(inflated(candidate, 24), reserve)) {
+              continue;
+            }
+            if (platforms.some(existing => rectanglesOverlap(inflated(candidate, 55), existing))) {
+              continue;
+            }
+            platform = candidate;
+            break;
+          }
+          if (platform) {
+            platforms.push(platform);
+          }
+        }
+        return platforms.sort((left, right) => left.y - right.y || left.x - right.x);
+      }
+
+      function floorSegments(state) {
+        const { config, reserve } = state;
+        const y = config.worldHeight - config.platformHeight;
+        const segments = [];
+        const configuredGrounds = config.platforms.filter(platform => platform.isGround);
+        const grounds = configuredGrounds.length > 0
+          ? configuredGrounds
+          : [{ x: 0, y, width: config.worldWidth, height: config.platformHeight, tileUrl: "" }];
+
+        for (const ground of grounds) {
+          if (!reserveEnabled(state) || !rectanglesOverlap(ground, reserve)) {
+            segments.push({ ...ground });
+            continue;
+          }
+          if (ground.x < reserve.x) {
+            segments.push({
+              ...ground,
+              width: Math.max(0, reserve.x - ground.x)
+            });
+          }
+          const reserveRight = reserve.x + reserve.width;
+          const groundRight = ground.x + ground.width;
+          if (groundRight > reserveRight) {
+            segments.push({
+              ...ground,
+              x: reserveRight,
+              width: groundRight - reserveRight
+            });
+          }
+        }
+        return segments.filter(segment => segment.width > 1 && segment.height > 1);
+      }
+
+      function effectiveTeam(participant) {
+        return participant.team || `무소속:${participant.id}`;
+      }
+
+      function participantColor(participant) {
+        if (participant.teamColor) {
+          return participant.teamColor;
+        }
+        const key = participant.team || participant.id;
+        return TEAM_PALETTE[hash32(key) % TEAM_PALETTE.length];
+      }
+
+      function validSpawnX(candidateX, spawnY, state, existingFighters) {
+        const { fighterWidth, fighterHeight, worldWidth } = state.config;
+        const rectangle = {
+          x: candidateX,
+          y: spawnY,
+          width: fighterWidth,
+          height: fighterHeight
+        };
+        if (candidateX < 0 || candidateX + fighterWidth > worldWidth) {
+          return false;
+        }
+        if (reserveEnabled(state) && rectanglesOverlap(rectangle, state.reserve)) {
+          return false;
+        }
+        return !existingFighters.some(fighter => rectanglesOverlap(inflated(rectangle, 8), fighter));
+      }
+
+      function chooseSpawnX(spawnY, state, random, existingFighters, preferredPlatform) {
+        const { fighterWidth, worldWidth } = state.config;
+        for (let attempt = 0; attempt < 90; attempt += 1) {
+          const minimum = preferredPlatform ? preferredPlatform.x : 12;
+          const maximum = preferredPlatform
+            ? preferredPlatform.x + preferredPlatform.width - fighterWidth
+            : worldWidth - fighterWidth - 12;
+          const candidate = random.range(minimum, Math.max(minimum + 1, maximum));
+          if (validSpawnX(candidate, spawnY, state, existingFighters)) {
+            return candidate;
+          }
+        }
+        for (let candidate = 4; candidate <= worldWidth - fighterWidth; candidate += fighterWidth + 5) {
+          if (validSpawnX(candidate, spawnY, state, existingFighters)) {
+            return candidate;
+          }
+        }
+        return Math.max(0, Math.min(worldWidth - fighterWidth, random.range(0, worldWidth - fighterWidth)));
+      }
+
+      function spawnFighter(participant, index, state, platforms, random, existingFighters) {
+        const { config } = state;
+        const floorY = floorTop(state);
+        let spawnY;
+        let preferredPlatform = null;
+
+        if (Number.isFinite(participant.spawnY)) {
+          spawnY = Math.max(-config.worldHeight, Math.min(config.worldHeight, participant.spawnY));
+        } else if (index % 3 === 0) {
+          spawnY = -config.fighterHeight - random.range(20, config.worldHeight * 0.6);
+        } else if (index % 3 === 1 && platforms.length > 0) {
+          preferredPlatform = platforms[random.integer(0, platforms.length - 1)];
+          spawnY = preferredPlatform.y - config.fighterHeight;
+        } else {
+          spawnY = floorY - config.fighterHeight;
+        }
+
+        const requestedX = Number.isFinite(participant.spawnX)
+          ? Math.max(0, Math.min(config.worldWidth - config.fighterWidth, participant.spawnX))
+          : NaN;
+        const x = Number.isFinite(requestedX)
+          && validSpawnX(requestedX, spawnY, state, existingFighters)
+          ? requestedX
+          : chooseSpawnX(spawnY, state, random, existingFighters, preferredPlatform);
+        const direction = Number.isFinite(participant.initialDirection) && participant.initialDirection !== 0
+          ? Math.sign(participant.initialDirection)
+          : random.next() < 0.5 ? -1 : 1;
+        const speed = Number.isFinite(participant.initialDirection)
+          ? random.range(config.minimumSpeed, config.maximumSpeed)
+          : config.moveSpeed * random.range(0.88, 1.12);
+        const maximumHealth = Number.isFinite(participant.maximumHealth)
+          ? integer(participant.maximumHealth, config.maxHealth, 1, 100000)
+          : config.maxHealth;
+        const currentHealth = Number.isFinite(participant.currentHealth)
+          ? finiteNumber(participant.currentHealth, maximumHealth, 0, maximumHealth)
+          : maximumHealth;
+        const initiallyAlive = currentHealth > 0;
+        return {
+          id: participant.id,
+          participant,
+          x,
+          y: spawnY,
+          width: config.fighterWidth,
+          height: config.fighterHeight,
+          vx: direction * speed,
+          vy: index % 3 === 0 ? random.range(0, 45) : 0,
+          health: currentHealth,
+          maxHealth: maximumHealth,
+          alive: initiallyAlive,
+          grounded: index % 3 !== 0,
+          color: participantColor(participant),
+          chatText: participant.lastChat,
+          chatUntil: participant.lastChat ? performance.now() + config.chatVisibleMs : 0,
+          lastStateChat: participant.lastChat,
+          hitUntilTick: -1,
+          deathTick: initiallyAlive ? -1 : 0,
+          deathOrder: initiallyAlive ? -1 : index + 1
+        };
+      }
+
+      function beginBattle(state) {
+        const random = new DeterministicRandom(state.seed);
+        const platforms = createPlatforms(state, random);
+        const fighters = [];
+        for (let index = 0; index < state.participants.length; index += 1) {
+          fighters.push(spawnFighter(
+            state.participants[index],
+            index,
+            state,
+            platforms,
+            random,
+            fighters
+          ));
+        }
+
+        simulation = {
+          battleId: state.battleId,
+          state,
+          random,
+          platforms,
+          floors: floorSegments(state),
+          fighters,
+          fighterById: new Map(fighters.map(fighter => [fighter.id, fighter])),
+          collisionTicks: new Map(),
+          seenChatEvents: new Set(),
+          tick: 0,
+          deathSequence: fighters.filter(fighter => !fighter.alive).length,
+          finished: false,
+          result: null
+        };
+        restoreSimulationProgress(state);
+        lastProgressHeartbeatBattleId = state.battleId;
+        lastProgressHeartbeatTick = -1;
+        accumulator = 0;
+        applyChatEvents(state);
+      }
+
+      function updateBattleMetadata(state) {
+        if (!simulation) {
+          return;
+        }
+        simulation.state = state;
+        const participantById = new Map(state.participants.map(participant => [participant.id, participant]));
+        for (const fighter of simulation.fighters) {
+          const participant = participantById.get(fighter.id);
+          if (!participant) {
+            continue;
+          }
+          fighter.participant = participant;
+          fighter.color = participantColor(participant);
+          if (participant.lastChat && participant.lastChat !== fighter.lastStateChat) {
+            fighter.chatText = participant.lastChat;
+            fighter.chatUntil = performance.now() + state.config.chatVisibleMs;
+          }
+          fighter.lastStateChat = participant.lastChat;
+        }
+        applyChatEvents(state);
+      }
+
+      function applyChatEvents(state) {
+        if (!simulation) {
+          return;
+        }
+        const now = performance.now();
+        for (const event of state.chatEvents) {
+          const identity = `${event.id}\u0000${event.userId}`;
+          if (simulation.seenChatEvents.has(identity)) {
+            continue;
+          }
+          simulation.seenChatEvents.add(identity);
+          const fighter = simulation.fighterById.get(event.userId);
+          if (fighter && event.text) {
+            fighter.chatText = event.text;
+            fighter.chatUntil = now + state.config.chatVisibleMs;
+          }
+        }
+        if (simulation.seenChatEvents.size > 5000) {
+          const newest = Array.from(simulation.seenChatEvents).slice(-2500);
+          simulation.seenChatEvents = new Set(newest);
+        }
+      }
+
+      function acceptState(rawState) {
+        const state = normalizeState(rawState);
+        latestState = state;
+        clearOtherSavedProgress(state.phase === "running" ? state.battleId : "");
+        if (canvas.width !== state.config.worldWidth || canvas.height !== state.config.worldHeight) {
+          canvas.width = state.config.worldWidth;
+          canvas.height = state.config.worldHeight;
+        }
+        if (state.phase !== "running") {
+          clearSavedProgress(simulation?.battleId || state.battleId);
+          simulation = null;
+          lastProgressHeartbeatBattleId = "";
+          lastProgressHeartbeatTick = -1;
+          accumulator = 0;
+          return;
+        }
+        if (!simulation || simulation.battleId !== state.battleId) {
+          beginBattle(state);
+          return;
+        }
+        updateBattleMetadata(state);
+      }
+
+      async function pollState() {
+        if (polling) {
+          return;
+        }
+        polling = true;
+        try {
+          const response = await fetch("/api/state", {
+            method: "GET",
+            cache: "no-store",
+            headers: { "Accept": "application/json" }
+          });
+          if (response.ok) {
+            acceptState(await response.json());
+          }
+        } catch {
+          // OBS overlays should stay visually quiet during a temporary server restart.
+        } finally {
+          polling = false;
+        }
+      }
+
+      function horizontalOverlap(fighter, surface) {
+        return fighter.x + fighter.width > surface.x
+          && fighter.x < surface.x + surface.width;
+      }
+
+      function landOnSurfaces(fighter, previousBottom, surfaces) {
+        if (fighter.vy < 0) {
+          return false;
+        }
+        const nextBottom = fighter.y + fighter.height;
+        let landingY = Infinity;
+        for (const surface of surfaces) {
+          if (
+            horizontalOverlap(fighter, surface)
+            && previousBottom <= surface.y + 0.5
+            && nextBottom >= surface.y
+            && surface.y < landingY
+          ) {
+            landingY = surface.y;
+          }
+        }
+        if (landingY !== Infinity) {
+          fighter.y = landingY - fighter.height;
+          fighter.vy = 0;
+          fighter.grounded = true;
+          return true;
+        }
+        return false;
+      }
+
+      function resolveReserveSide(fighter, previousX, state) {
+        if (!reserveEnabled(state) || !rectanglesOverlap(fighter, state.reserve)) {
+          return;
+        }
+        const reserve = state.reserve;
+        const previousRight = previousX + fighter.width;
+        const previousLeft = previousX;
+        if (previousRight <= reserve.x + 0.5) {
+          fighter.x = reserve.x - fighter.width;
+          fighter.vx = -Math.abs(fighter.vx);
+          return;
+        }
+        if (previousLeft >= reserve.x + reserve.width - 0.5) {
+          fighter.x = reserve.x + reserve.width;
+          fighter.vx = Math.abs(fighter.vx);
+          return;
+        }
+
+        const moveLeft = Math.abs((reserve.x - fighter.width) - fighter.x);
+        const moveRight = Math.abs((reserve.x + reserve.width) - fighter.x);
+        if (moveLeft <= moveRight) {
+          fighter.x = reserve.x - fighter.width;
+          fighter.vx = -Math.abs(fighter.vx);
+        } else {
+          fighter.x = reserve.x + reserve.width;
+          fighter.vx = Math.abs(fighter.vx);
+        }
+      }
+
+      function enforceHorizontalBounds(fighter, previousX, state) {
+        if (fighter.x < 0) {
+          fighter.x = 0;
+          fighter.vx = Math.abs(fighter.vx);
+        } else if (fighter.x + fighter.width > state.config.worldWidth) {
+          fighter.x = state.config.worldWidth - fighter.width;
+          fighter.vx = -Math.abs(fighter.vx);
+        }
+        resolveReserveSide(fighter, previousX, state);
+      }
+
+      function updateFighterPhysics(fighter, state, deltaSeconds) {
+        if (!fighter.alive) {
+          return;
+        }
+        const { config, reserve } = state;
+        const previousX = fighter.x;
+        fighter.x += fighter.vx * deltaSeconds;
+        enforceHorizontalBounds(fighter, previousX, state);
+
+        const previousBottom = fighter.y + fighter.height;
+        fighter.grounded = false;
+        fighter.vy += config.gravity * deltaSeconds;
+        fighter.y += fighter.vy * deltaSeconds;
+
+        const landingSurfaces = simulation.platforms.concat(simulation.floors);
+        if (reserveEnabled(state)) {
+          landingSurfaces.push({
+            x: reserve.x,
+            y: reserve.y,
+            width: reserve.width,
+            height: reserve.height
+          });
+        }
+        landOnSurfaces(fighter, previousBottom, landingSurfaces);
+        enforceHorizontalBounds(fighter, previousX, state);
+
+        if (fighter.y > config.worldHeight + fighter.height) {
+          const fallbackFloor = simulation.floors[0];
+          fighter.x = fallbackFloor
+            ? Math.min(fallbackFloor.x + fallbackFloor.width - fighter.width, Math.max(fallbackFloor.x, fighter.x))
+            : 0;
+          fighter.y = (fallbackFloor ? fallbackFloor.y : config.worldHeight) - fighter.height;
+          fighter.vy = 0;
+          fighter.vx = fighter.vx < 0 ? -Math.abs(fighter.vx) : Math.abs(fighter.vx);
+        }
+      }
+
+      function collectCollisionPairs(fighters) {
+        const aliveIndices = fighters
+          .map((fighter, index) => ({ fighter, index }))
+          .filter(entry => entry.fighter.alive)
+          .sort((left, right) =>
+            left.fighter.x - right.fighter.x
+            || left.fighter.y - right.fighter.y
+            || left.index - right.index);
+        const pairs = [];
+        for (let leftPosition = 0; leftPosition < aliveIndices.length; leftPosition += 1) {
+          const left = aliveIndices[leftPosition];
+          const maximumX = left.fighter.x + left.fighter.width;
+          for (
+            let rightPosition = leftPosition + 1;
+            rightPosition < aliveIndices.length;
+            rightPosition += 1
+          ) {
+            const right = aliveIndices[rightPosition];
+            if (right.fighter.x >= maximumX) {
+              break;
+            }
+            if (
+              left.fighter.y >= right.fighter.y + right.fighter.height
+              || left.fighter.y + left.fighter.height <= right.fighter.y
+            ) {
+              continue;
+            }
+            pairs.push([
+              Math.min(left.index, right.index),
+              Math.max(left.index, right.index)
+            ]);
+          }
+        }
+        return pairs.sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+      }
+
+      function markDeath(fighter) {
+        if (fighter.alive && fighter.health <= 0) {
+          fighter.health = 0;
+          fighter.alive = false;
+          fighter.deathTick = simulation.tick;
+          fighter.deathOrder = ++simulation.deathSequence;
+        }
+      }
+
+      function collideFighters() {
+        const fighters = simulation.fighters;
+        for (const [leftIndex, rightIndex] of collectCollisionPairs(fighters)) {
+          const left = fighters[leftIndex];
+          const right = fighters[rightIndex];
+          if (!left.alive || !right.alive || !rectanglesOverlap(left, right)) {
+            continue;
+          }
+
+          const pairKey = `${leftIndex}:${rightIndex}`;
+          const previousCollisionTick = simulation.collisionTicks.get(pairKey) ?? -Infinity;
+          const previousLeftX = left.x;
+          const previousRightX = right.x;
+          const leftCenter = left.x + (left.width / 2);
+          const rightCenter = right.x + (right.width / 2);
+          const leftIsLeft = leftCenter < rightCenter || (leftCenter === rightCenter && left.id < right.id);
+          const overlap = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
+          if (overlap > 0) {
+            const correction = (overlap / 2) + 0.2;
+            if (leftIsLeft) {
+              left.x -= correction;
+              right.x += correction;
+              left.vx = -Math.abs(left.vx);
+              right.vx = Math.abs(right.vx);
+            } else {
+              left.x += correction;
+              right.x -= correction;
+              left.vx = Math.abs(left.vx);
+              right.vx = -Math.abs(right.vx);
+            }
+          }
+          enforceHorizontalBounds(left, previousLeftX, simulation.state);
+          enforceHorizontalBounds(right, previousRightX, simulation.state);
+
+          if (simulation.tick - previousCollisionTick < simulation.state.config.collisionCooldownTicks) {
+            continue;
+          }
+          simulation.collisionTicks.set(pairKey, simulation.tick);
+
+          left.health -= simulation.random.integer(
+            simulation.state.config.damageMin,
+            simulation.state.config.damageMax
+          );
+          right.health -= simulation.random.integer(
+            simulation.state.config.damageMin,
+            simulation.state.config.damageMax
+          );
+          left.hitUntilTick = simulation.tick + HIT_FLASH_TICKS;
+          right.hitUntilTick = simulation.tick + HIT_FLASH_TICKS;
+          markDeath(left);
+          markDeath(right);
+        }
+      }
+
+      function reviveDeterministicLastFighter() {
+        const candidates = simulation.fighters
+          .filter(fighter => fighter.deathOrder >= 0)
+          .sort((left, right) => right.deathOrder - left.deathOrder || compareText(left.id, right.id));
+        const fighter = candidates[0];
+        if (fighter) {
+          fighter.alive = true;
+          fighter.health = 1;
+          fighter.deathTick = -1;
+          return fighter;
+        }
+        return null;
+      }
+
+      function teamResult(winnerTeam) {
+        return {
+          battleId: simulation.battleId,
+          winnerUserIds: simulation.fighters
+            .filter(fighter => effectiveTeam(fighter.participant) === winnerTeam)
+            .map(fighter => fighter.id),
+          winnerTeam,
+          winnerUserId: null,
+          winningTeamId: winnerTeam
+        };
+      }
+
+      function fighterResult(fighter) {
+        return {
+          battleId: simulation.battleId,
+          winnerUserIds: [fighter.id],
+          winnerTeam: null,
+          winnerUserId: fighter.id,
+          winningTeamId: null
+        };
+      }
+
+      function finishBattle(result) {
+        simulation.finished = true;
+        simulation.result = result;
+        saveSimulationProgress(true);
+        submitResult(result);
+      }
+
+      function finishIfWon() {
+        if (simulation.finished || simulation.tick < RESULT_GRACE_TICKS || simulation.fighters.length === 0) {
+          return;
+        }
+
+        let alive = simulation.fighters.filter(fighter => fighter.alive);
+        if (alive.length === 0) {
+          const revived = reviveDeterministicLastFighter();
+          alive = revived ? [revived] : [];
+        }
+
+        let result = null;
+        if (simulation.state.mode === "team") {
+          const survivingTeams = new Set(alive.map(fighter => effectiveTeam(fighter.participant)));
+          if (survivingTeams.size <= 1 && alive.length > 0) {
+            const winnerTeam = effectiveTeam(alive[0].participant);
+            result = teamResult(winnerTeam);
+          }
+        } else if (alive.length === 1) {
+          result = fighterResult(alive[0]);
+        }
+
+        if (result) {
+          finishBattle(result);
+        }
+      }
+
+      function finishAtTimeLimit() {
+        if (simulation.finished || simulation.tick < simulation.state.config.maximumBattleTicks) {
+          return;
+        }
+        const alive = simulation.fighters.filter(fighter => fighter.alive);
+        if (alive.length === 0) {
+          const revived = reviveDeterministicLastFighter();
+          if (revived) {
+            finishBattle(fighterResult(revived));
+          }
+          return;
+        }
+
+        if (simulation.state.mode === "team") {
+          const teamScores = new Map();
+          for (const fighter of alive) {
+            const team = effectiveTeam(fighter.participant);
+            const score = teamScores.get(team) ?? { team, health: 0, survivors: 0 };
+            score.health += Math.max(0, fighter.health);
+            score.survivors += 1;
+            teamScores.set(team, score);
+          }
+          const winner = Array.from(teamScores.values()).sort((left, right) =>
+            right.health - left.health
+            || right.survivors - left.survivors
+            || compareText(left.team, right.team)
+          )[0];
+          if (winner) {
+            finishBattle(teamResult(winner.team));
+          }
+          return;
+        }
+
+        const winner = alive.slice().sort((left, right) =>
+          (right.health / right.maxHealth) - (left.health / left.maxHealth)
+          || right.health - left.health
+          || compareText(left.id, right.id)
+        )[0];
+        if (winner) {
+          finishBattle(fighterResult(winner));
+        }
+      }
+
+      async function submitResult(result) {
+        if (submittedBattles.has(result.battleId)) {
+          return;
+        }
+        const now = performance.now();
+        const submission = resultSubmissionState.get(result.battleId) ?? {
+          inFlight: false,
+          attempts: 0,
+          nextAttemptAt: 0
+        };
+        resultSubmissionState.set(result.battleId, submission);
+        if (submission.inFlight || now < submission.nextAttemptAt) {
+          return;
+        }
+
+        submission.inFlight = true;
+        let succeeded = false;
+        try {
+          const response = await fetch("/api/result", {
+            method: "POST",
+            cache: "no-store",
+            headers: {
+              "Accept": "application/json",
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(result)
+          });
+          if (response.ok) {
+            succeeded = true;
+            submittedBattles.add(result.battleId);
+            resultSubmissionState.delete(result.battleId);
+            clearSavedProgress(result.battleId);
+          }
+        } catch {
+          // The fixed retry schedule below tolerates a local server restart.
+        } finally {
+          if (!succeeded) {
+            submission.inFlight = false;
+            submission.attempts += 1;
+            const retryDelay = Math.min(5000, 750 * (2 ** Math.min(3, submission.attempts - 1)));
+            submission.nextAttemptAt = performance.now() + retryDelay;
+          }
+        }
+      }
+
+      async function sendProgressHeartbeat() {
+        const current = simulation;
+        if (
+          !current
+          || current.finished
+          || latestState?.phase !== "running"
+          || progressHeartbeatInFlight
+          || !Number.isSafeInteger(current.tick)
+          || current.tick < 0
+          || (
+            lastProgressHeartbeatBattleId === current.battleId
+            && current.tick <= lastProgressHeartbeatTick
+          )
+        ) {
+          return;
+        }
+
+        const heartbeat = {
+          battleId: current.battleId,
+          tick: current.tick
+        };
+        progressHeartbeatInFlight = true;
+        try {
+          const response = await fetch("/api/progress", {
+            method: "POST",
+            cache: "no-store",
+            headers: {
+              "Accept": "application/json",
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(heartbeat)
+          });
+          if (response.ok) {
+            if (lastProgressHeartbeatBattleId !== heartbeat.battleId) {
+              lastProgressHeartbeatTick = -1;
+            }
+            lastProgressHeartbeatBattleId = heartbeat.battleId;
+            lastProgressHeartbeatTick = Math.max(lastProgressHeartbeatTick, heartbeat.tick);
+          }
+        } catch {
+          // A later interval retries with the newest advanced simulation tick.
+        } finally {
+          progressHeartbeatInFlight = false;
+        }
+      }
+
+      function stepSimulation() {
+        if (!simulation || simulation.finished || latestState?.phase !== "running") {
+          return;
+        }
+        simulation.tick += 1;
+        for (const fighter of simulation.fighters) {
+          updateFighterPhysics(fighter, simulation.state, FIXED_STEP);
+        }
+        collideFighters();
+        if (simulation.tick % PROGRESS_SAVE_INTERVAL_TICKS === 0) {
+          for (const [pairKey, collisionTick] of simulation.collisionTicks) {
+            if (
+              simulation.tick - collisionTick >
+              simulation.state.config.collisionCooldownTicks
+            ) {
+              simulation.collisionTicks.delete(pairKey);
+            }
+          }
+        }
+        finishIfWon();
+        finishAtTimeLimit();
+        saveSimulationProgress();
+      }
+
+      function cachedImage(url) {
+        if (!url) {
+          return null;
+        }
+        let entry = imageCache.get(url);
+        if (!entry) {
+          const image = new Image();
+          entry = { image, ready: false, failed: false };
+          image.addEventListener("load", () => { entry.ready = true; }, { once: true });
+          image.addEventListener("error", () => { entry.failed = true; }, { once: true });
+          image.decoding = "async";
+          image.src = url;
+          imageCache.set(url, entry);
+        }
+        return entry.ready && !entry.failed ? entry.image : null;
+      }
+
+      function roundedRectangle(target, x, y, width, height, radius) {
+        const safeRadius = Math.min(radius, width / 2, height / 2);
+        target.beginPath();
+        target.moveTo(x + safeRadius, y);
+        target.arcTo(x + width, y, x + width, y + height, safeRadius);
+        target.arcTo(x + width, y + height, x, y + height, safeRadius);
+        target.arcTo(x, y + height, x, y, safeRadius);
+        target.arcTo(x, y, x + width, y, safeRadius);
+        target.closePath();
+      }
+
+      function drawImageCover(image, x, y, width, height) {
+        const sourceRatio = image.naturalWidth / image.naturalHeight;
+        const targetRatio = width / height;
+        let sourceX = 0;
+        let sourceY = 0;
+        let sourceWidth = image.naturalWidth;
+        let sourceHeight = image.naturalHeight;
+        if (sourceRatio > targetRatio) {
+          sourceWidth = sourceHeight * targetRatio;
+          sourceX = (image.naturalWidth - sourceWidth) / 2;
+        } else {
+          sourceHeight = sourceWidth / targetRatio;
+          sourceY = (image.naturalHeight - sourceHeight) / 2;
+        }
+        context.drawImage(
+          image,
+          sourceX, sourceY, sourceWidth, sourceHeight,
+          x, y, width, height
+        );
+      }
+
+      function drawTileRectangle(rectangle, tileImage, isFloor) {
+        if (tileImage) {
+          const tileSize = Math.max(rectangle.height, 36);
+          for (let x = rectangle.x; x < rectangle.x + rectangle.width; x += tileSize) {
+            const drawWidth = Math.min(tileSize, rectangle.x + rectangle.width - x);
+            context.drawImage(tileImage, x, rectangle.y, drawWidth, rectangle.height);
+          }
+          return;
+        }
+
+        const gradient = context.createLinearGradient(
+          rectangle.x,
+          rectangle.y,
+          rectangle.x,
+          rectangle.y + rectangle.height
+        );
+        gradient.addColorStop(0, isFloor ? "rgba(92, 255, 190, .92)" : "rgba(107, 225, 255, .92)");
+        gradient.addColorStop(0.16, "rgba(37, 66, 78, .96)");
+        gradient.addColorStop(1, "rgba(12, 23, 31, .96)");
+        roundedRectangle(context, rectangle.x, rectangle.y, rectangle.width, rectangle.height, 7);
+        context.fillStyle = gradient;
+        context.fill();
+        context.strokeStyle = "rgba(255, 255, 255, .38)";
+        context.lineWidth = 2;
+        context.stroke();
+
+        context.fillStyle = "rgba(255, 255, 255, .08)";
+        const spacing = Math.max(28, rectangle.height * 0.85);
+        for (let x = rectangle.x + spacing; x < rectangle.x + rectangle.width; x += spacing) {
+          context.fillRect(x, rectangle.y + 8, 2, Math.max(2, rectangle.height - 16));
+        }
+      }
+
+      function fitText(value, maximumWidth) {
+        const characters = Array.from(value);
+        if (context.measureText(value).width <= maximumWidth) {
+          return value;
+        }
+        while (characters.length > 1) {
+          characters.pop();
+          const candidate = `${characters.join("")}…`;
+          if (context.measureText(candidate).width <= maximumWidth) {
+            return candidate;
+          }
+        }
+        return "…";
+      }
+
+      function drawDefaultAvatar(fighter) {
+        const { x, y, width, height, color } = fighter;
+        const headRadius = Math.min(width * 0.31, height * 0.23);
+        const headX = x + (width / 2);
+        const headY = y + headRadius + 3;
+
+        context.fillStyle = color;
+        roundedRectangle(
+          context,
+          x + (width * 0.12),
+          y + (height * 0.39),
+          width * 0.76,
+          height * 0.58,
+          width * 0.2
+        );
+        context.fill();
+
+        context.fillStyle = "#ffd7b5";
+        context.beginPath();
+        context.arc(headX, headY, headRadius, 0, Math.PI * 2);
+        context.fill();
+
+        context.fillStyle = "#17212a";
+        const eyeRadius = Math.max(1.5, width * 0.035);
+        context.beginPath();
+        context.arc(headX - (headRadius * 0.37), headY - 1, eyeRadius, 0, Math.PI * 2);
+        context.arc(headX + (headRadius * 0.37), headY - 1, eyeRadius, 0, Math.PI * 2);
+        context.fill();
+
+        context.strokeStyle = "rgba(255, 255, 255, .88)";
+        context.lineWidth = Math.max(2, width * 0.045);
+        roundedRectangle(context, x + 1, y + 1, width - 2, height - 2, width * 0.2);
+        context.stroke();
+      }
+
+      function drawChatBubble(fighter, now) {
+        if (!fighter.chatText || now > fighter.chatUntil) {
+          return;
+        }
+        const maximumCharacters = simulation.state.config.chatMaxLength;
+        const characters = Array.from(fighter.chatText);
+        const shortened = characters.length > maximumCharacters
+          ? `${characters.slice(0, maximumCharacters).join("")}…`
+          : characters.join("");
+
+        context.font = "700 20px \"Malgun Gothic\", sans-serif";
+        const label = fitText(shortened, 246);
+        const width = Math.max(54, context.measureText(label).width + 26);
+        const height = 38;
+        const center = fighter.x + (fighter.width / 2);
+        const x = Math.max(5, Math.min(simulation.state.config.worldWidth - width - 5, center - (width / 2)));
+        const y = fighter.y - height - 18;
+
+        roundedRectangle(context, x, y, width, height, 12);
+        context.fillStyle = "rgba(9, 14, 20, .90)";
+        context.fill();
+        context.strokeStyle = "rgba(255, 255, 255, .72)";
+        context.lineWidth = 1.5;
+        context.stroke();
+
+        context.beginPath();
+        context.moveTo(center - 7, y + height);
+        context.lineTo(center, y + height + 8);
+        context.lineTo(center + 7, y + height);
+        context.closePath();
+        context.fillStyle = "rgba(9, 14, 20, .90)";
+        context.fill();
+
+        context.fillStyle = "#ffffff";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillText(label, x + (width / 2), y + (height / 2) + 1);
+      }
+
+      function drawEquipmentFallback(fighter, slot) {
+        const { x, y, width, height } = fighter;
+        const centerX = x + (width / 2);
+        context.save();
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        switch (slot) {
+          case "head":
+          case "hair":
+          case "머리":
+            context.beginPath();
+            context.moveTo(x + (width * 0.16), y + (height * 0.19));
+            context.lineTo(x + (width * 0.23), y - (height * 0.04));
+            context.lineTo(x + (width * 0.43), y + (height * 0.10));
+            context.lineTo(centerX, y - (height * 0.08));
+            context.lineTo(x + (width * 0.66), y + (height * 0.10));
+            context.lineTo(x + (width * 0.81), y - (height * 0.03));
+            context.lineTo(x + (width * 0.84), y + (height * 0.19));
+            context.closePath();
+            context.fillStyle = "#ffd84d";
+            context.strokeStyle = "#8f5b00";
+            context.lineWidth = Math.max(1.5, width * 0.035);
+            context.fill();
+            context.stroke();
+            break;
+          case "eyes":
+          case "eye":
+          case "눈":
+            context.strokeStyle = "#26323c";
+            context.lineWidth = Math.max(2, width * 0.045);
+            context.beginPath();
+            context.arc(centerX - (width * 0.14), y + (height * 0.22), width * 0.105, 0, Math.PI * 2);
+            context.arc(centerX + (width * 0.14), y + (height * 0.22), width * 0.105, 0, Math.PI * 2);
+            context.moveTo(centerX - (width * 0.035), y + (height * 0.22));
+            context.lineTo(centerX + (width * 0.035), y + (height * 0.22));
+            context.stroke();
+            break;
+          case "nose":
+          case "코":
+            context.fillStyle = "#e89f72";
+            context.beginPath();
+            context.moveTo(centerX, y + (height * 0.23));
+            context.lineTo(centerX - (width * 0.055), y + (height * 0.34));
+            context.lineTo(centerX + (width * 0.065), y + (height * 0.34));
+            context.closePath();
+            context.fill();
+            break;
+          case "mouth":
+          case "입":
+            context.strokeStyle = "#a63552";
+            context.lineWidth = Math.max(1.5, width * 0.035);
+            context.beginPath();
+            context.arc(centerX, y + (height * 0.31), width * 0.12, 0.15, Math.PI - 0.15);
+            context.stroke();
+            break;
+          case "ears":
+          case "ear":
+          case "귀":
+            context.fillStyle = "#ffd7b5";
+            context.strokeStyle = "#cb8e69";
+            context.lineWidth = Math.max(1, width * 0.02);
+            for (const side of [-1, 1]) {
+              context.beginPath();
+              context.arc(
+                centerX + (side * width * 0.31),
+                y + (height * 0.23),
+                width * 0.075,
+                0,
+                Math.PI * 2
+              );
+              context.fill();
+              context.stroke();
+            }
+            break;
+          case "neck":
+          case "목":
+            context.fillStyle = "#ffdd66";
+            roundedRectangle(
+              context,
+              x + (width * 0.22),
+              y + (height * 0.40),
+              width * 0.56,
+              height * 0.08,
+              height * 0.03
+            );
+            context.fill();
+            break;
+          case "tshirt":
+          case "shirt":
+          case "티셔츠":
+            context.fillStyle = "rgba(255, 255, 255, .38)";
+            context.beginPath();
+            context.moveTo(x + (width * 0.17), y + (height * 0.49));
+            context.lineTo(x + (width * 0.83), y + (height * 0.49));
+            context.lineTo(x + (width * 0.76), y + (height * 0.78));
+            context.lineTo(x + (width * 0.24), y + (height * 0.78));
+            context.closePath();
+            context.fill();
+            break;
+          case "pants":
+          case "바지":
+            context.fillStyle = "#263d6b";
+            context.fillRect(
+              x + (width * 0.20),
+              y + (height * 0.76),
+              width * 0.60,
+              height * 0.20
+            );
+            context.strokeStyle = "rgba(255, 255, 255, .35)";
+            context.lineWidth = Math.max(1, width * 0.02);
+            context.beginPath();
+            context.moveTo(centerX, y + (height * 0.80));
+            context.lineTo(centerX, y + (height * 0.96));
+            context.stroke();
+            break;
+        }
+        context.restore();
+      }
+
+      function drawFighter(fighter, now) {
+        if (!fighter.alive && simulation.tick - fighter.deathTick > 42) {
+          return;
+        }
+        context.save();
+        if (!fighter.alive) {
+          context.globalAlpha = Math.max(0, 1 - ((simulation.tick - fighter.deathTick) / 42));
+          context.translate(fighter.x + (fighter.width / 2), fighter.y + (fighter.height / 2));
+          context.rotate(((simulation.tick - fighter.deathTick) / 42) * 0.7);
+          context.translate(-(fighter.x + (fighter.width / 2)), -(fighter.y + (fighter.height / 2)));
+        }
+
+        const avatar = cachedImage(simulation.state.config.avatarUrl);
+        if (avatar) {
+          context.drawImage(avatar, fighter.x, fighter.y, fighter.width, fighter.height);
+          context.strokeStyle = fighter.color;
+          context.lineWidth = Math.max(2, fighter.width * 0.05);
+          roundedRectangle(context, fighter.x, fighter.y, fighter.width, fighter.height, fighter.width * 0.16);
+          context.stroke();
+        } else {
+          drawDefaultAvatar(fighter);
+        }
+
+        for (const equipment of fighter.participant.equipment) {
+          const equipmentImage = cachedImage(equipment.imageUrl);
+          if (equipmentImage) {
+            context.drawImage(equipmentImage, fighter.x, fighter.y, fighter.width, fighter.height);
+          } else {
+            drawEquipmentFallback(fighter, equipment.slot);
+          }
+        }
+
+        if (fighter.hitUntilTick >= simulation.tick) {
+          context.strokeStyle = "rgba(255, 68, 88, .95)";
+          context.lineWidth = Math.max(3, fighter.width * 0.075);
+          roundedRectangle(
+            context,
+            fighter.x - 2,
+            fighter.y - 2,
+            fighter.width + 4,
+            fighter.height + 4,
+            fighter.width * 0.18
+          );
+          context.stroke();
+        }
+
+        const healthRatio = Math.max(0, fighter.health / fighter.maxHealth);
+        const healthY = fighter.y + fighter.height + 7;
+        roundedRectangle(context, fighter.x, healthY, fighter.width, 8, 4);
+        context.fillStyle = "rgba(0, 0, 0, .78)";
+        context.fill();
+        if (healthRatio > 0) {
+          roundedRectangle(context, fighter.x, healthY, fighter.width * healthRatio, 8, 4);
+          context.fillStyle = healthRatio > 0.5
+            ? "#43f59c"
+            : healthRatio > 0.25 ? "#ffd166" : "#ff536d";
+          context.fill();
+        }
+
+        context.font = "700 16px \"Malgun Gothic\", sans-serif";
+        context.textAlign = "center";
+        context.textBaseline = "top";
+        context.lineWidth = 4;
+        context.strokeStyle = "rgba(0, 0, 0, .88)";
+        context.fillStyle = "#ffffff";
+        const nickname = fitText(fighter.participant.nickname, Math.max(90, fighter.width * 1.8));
+        const info = `${nickname}  ${Math.ceil(Math.max(0, fighter.health))}`;
+        const infoY = healthY + 11;
+        context.strokeText(info, fighter.x + (fighter.width / 2), infoY);
+        context.fillText(info, fighter.x + (fighter.width / 2), infoY);
+
+        if (fighter.alive) {
+          drawChatBubble(fighter, now);
+        }
+        context.restore();
+      }
+
+      function clipOutReserve(state) {
+        context.beginPath();
+        context.rect(0, 0, state.config.worldWidth, state.config.worldHeight);
+        if (reserveEnabled(state)) {
+          context.rect(state.reserve.x, state.reserve.y, state.reserve.width, state.reserve.height);
+          context.clip("evenodd");
+        } else {
+          context.clip();
+        }
+      }
+
+      function render(now) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        if (!simulation || latestState?.phase !== "running") {
+          return;
+        }
+
+        const state = simulation.state;
+        const scaleX = canvas.width / state.config.worldWidth;
+        const scaleY = canvas.height / state.config.worldHeight;
+        context.save();
+        context.scale(scaleX, scaleY);
+        clipOutReserve(state);
+
+        const background = cachedImage(state.config.backgroundUrl);
+        if (background) {
+          drawImageCover(background, 0, 0, state.config.worldWidth, state.config.worldHeight);
+        }
+
+        const tile = cachedImage(state.config.tileUrl);
+        for (const platform of simulation.platforms) {
+          drawTileRectangle(platform, cachedImage(platform.tileUrl) || tile, false);
+        }
+        for (const floor of simulation.floors) {
+          drawTileRectangle(floor, cachedImage(floor.tileUrl) || tile, true);
+        }
+
+        for (const fighter of simulation.fighters) {
+          drawFighter(fighter, now);
+        }
+        context.restore();
+      }
+
+      function animationFrame(now) {
+        const elapsed = Math.min(0.15, Math.max(0, (now - lastFrameTime) / 1000));
+        lastFrameTime = now;
+        if (simulation && latestState?.phase === "running" && !simulation.finished) {
+          accumulator += elapsed;
+          let steps = 0;
+          while (accumulator >= FIXED_STEP && steps < MAX_STEPS_PER_FRAME) {
+            stepSimulation();
+            accumulator -= FIXED_STEP;
+            steps += 1;
+          }
+          if (steps === MAX_STEPS_PER_FRAME) {
+            accumulator = Math.min(accumulator, FIXED_STEP);
+          }
+        } else {
+          accumulator = 0;
+        }
+        if (simulation?.finished && simulation.result && latestState?.phase === "running") {
+          submitResult(simulation.result);
+        }
+        render(now);
+        requestAnimationFrame(animationFrame);
+      }
+
+      pollState();
+      window.setInterval(pollState, POLL_INTERVAL_MS);
+      window.setInterval(sendProgressHeartbeat, PROGRESS_HEARTBEAT_INTERVAL_MS);
+      window.addEventListener("pagehide", () => saveSimulationProgress(true));
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          saveSimulationProgress(true);
+        }
+      });
+      requestAnimationFrame(animationFrame);
+    })();
+  </script>
+</body>
+</html>

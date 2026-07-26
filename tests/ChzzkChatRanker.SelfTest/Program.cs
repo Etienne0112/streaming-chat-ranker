@@ -121,6 +121,19 @@ try
             "랭킹 전용 오버레이 경로");
         Check(bossOverlayHtml.Contains("viewMode", StringComparison.Ordinal),
             "보스 전용 오버레이 경로");
+        Check(bossOverlayHtml.Contains("html[data-view=\"boss\"] .boss-panel", StringComparison.Ordinal) &&
+              bossOverlayHtml.Contains("background: transparent", StringComparison.Ordinal),
+            "보스 전용 오버레이 투명 배경");
+        Check(bossOverlayHtml.Contains("html[data-view=\"boss\"] .ranking-panel", StringComparison.Ordinal),
+            "보스 전용 오버레이 최초 로드부터 랭킹 숨김");
+        Check(bossOverlayHtml.Contains("viewMode !== 'boss' &&", StringComparison.Ordinal),
+            "보스 전용 오버레이 처치/다음 스테이지 문구 숨김");
+        Check(bossOverlayHtml.Contains("hasPreviousAttacker", StringComparison.Ordinal),
+            "보스 전용 오버레이 재접속 시 마지막 공격자 복원");
+        Check(bossOverlayHtml.Contains(
+                "boss.defeatedBy || boss.lastAttacker || '누군가'",
+                StringComparison.Ordinal),
+            "보스 전용 오버레이 실제 처치자 표시");
         var assetResponse = await http.GetAsync(overlay.BaseUrl + "boss-assets/test.png");
         Check(assetResponse.IsSuccessStatusCode &&
               assetResponse.Content.Headers.ContentType?.MediaType == "image/png", "보스 이미지 안전 서빙");

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ChzzkBattleArena</AssemblyName>
+    <RootNamespace>ChzzkBattleArena</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ChzzkChatRanker.Core\ChzzkChatRanker.Core.csproj" />
+    <ProjectReference Include="..\ChzzkBattleArena.Core\ChzzkBattleArena.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Overlay\arena.html" />
+  </ItemGroup>
+</Project>
