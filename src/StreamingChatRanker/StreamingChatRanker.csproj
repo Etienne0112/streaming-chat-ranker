@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>StreamingChatRanker</AssemblyName>
+    <RootNamespace>StreamingChatRanker</RootNamespace>
+    <Product>Streaming Chat Ranker</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StreamingChatRanker.Core\StreamingChatRanker.Core.csproj" />
+  </ItemGroup>
+</Project>
