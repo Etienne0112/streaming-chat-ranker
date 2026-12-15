@@ -147,6 +147,53 @@
     .live { display: flex; align-items: center; gap: 6px; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
 
+    /* The dedicated OBS boss source is intentionally free of cards and status chrome. */
+    html[data-view="boss"] body { padding: 0; }
+    html[data-view="boss"] .shell {
+      display: block;
+      width: 100%;
+    }
+    html[data-view="boss"] .boss-panel {
+      min-height: 0;
+      overflow: visible;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+    }
+    html[data-view="boss"] .boss-panel::before,
+    html[data-view="boss"] .ranking-panel,
+    html[data-view="boss"] .boss-head,
+    html[data-view="boss"] .boss-glow,
+    html[data-view="boss"] .damage-pop,
+    html[data-view="boss"] .boss-foot {
+      display: none;
+    }
+    html[data-view="boss"] .boss-arena {
+      height: 430px;
+      margin: 0;
+    }
+    html[data-view="boss"] .boss-visual {
+      width: min(400px, 100%);
+      height: 400px;
+    }
+    html[data-view="boss"] .boss-fallback {
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    html[data-view="boss"] .battle-message {
+      margin: 0 0 12px;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .9);
+    }
+    html[data-view="boss"] .hp-row {
+      margin: 0 4px 8px;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, .9);
+    }
+    html[data-view="boss"] .hp-track { margin: 0 4px; }
+
     /* Ranking */
     .ranking-panel { width: 100%; padding: 22px; }
     .rank-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; }
@@ -266,6 +313,7 @@
     const viewMode = normalizedPath.endsWith('/ranking')
       ? 'ranking'
       : normalizedPath.endsWith('/boss') ? 'boss' : 'combined';
+    document.documentElement.dataset.view = viewMode;
     const topCount = Math.max(1, Math.min(20, Number(new URLSearchParams(location.search).get('top')) || 5));
     const number = new Intl.NumberFormat('ko-KR');
     let lastRevision = null;
@@ -352,10 +400,23 @@
         if (boss.isDefeated) {
           setBossImage(boss.defeatedImageFile || boss.idleImageFile, boss.icon);
           bossVisual.classList.add('defeated');
-          battleMessage.textContent = `${boss.defeatedBy || '누군가'}님이 보스를 처치했습니다!`;
-          battleMessage.classList.add('kill');
+          if (viewMode === 'boss') {
+            battleMessage.textContent = `${boss.defeatedBy || boss.lastAttacker || '누군가'}님이 처치했습니다!`;
+            battleMessage.classList.add('kill');
+          } else {
+            battleMessage.textContent = `${boss.defeatedBy || '누군가'}님이 보스를 처치했습니다!`;
+            battleMessage.classList.add('kill');
+          }
         } else {
           setBossImage(boss.idleImageFile, boss.icon);
+          if (viewMode === 'boss') {
+            const hasPreviousAttacker = (boss.lastAttackerNames?.length || 0) > 0
+              || Number(boss.lastAttackerCount || 0) > 0
+              || Boolean(boss.lastAttacker);
+            battleMessage.textContent = hasPreviousAttacker
+              ? attackLabel(boss)
+              : '채팅 공격을 기다리고 있어요';
+          }
         }
         return;
       }
@@ -363,7 +424,9 @@
       battleMessage.classList.remove('kill');
       if (boss.eventType === 'spawn') {
         setBossImage(boss.idleImageFile, boss.icon);
-        battleMessage.textContent = `${boss.name} 등장!`;
+        battleMessage.textContent = viewMode === 'boss'
+          ? '채팅 공격을 기다리고 있어요'
+          : `${boss.name} 등장!`;
         restartClass('spawn');
         return;
       }
@@ -372,14 +435,18 @@
         setBossImage(boss.hitImageFile || boss.idleImageFile, boss.icon);
         restartClass('hit');
         showDamage(boss.lastDamage);
-        battleMessage.textContent = `${attackLabel(boss)} · ${number.format(boss.lastDamage)} DAMAGE`;
+        battleMessage.textContent = viewMode === 'boss'
+          ? attackLabel(boss)
+          : `${attackLabel(boss)} · ${number.format(boss.lastDamage)} DAMAGE`;
 
         hitTimer = setTimeout(() => {
           if (boss.eventType === 'defeated' || latestBoss?.isDefeated) {
             const current = latestBoss || boss;
             setBossImage(current.defeatedImageFile || current.idleImageFile, current.icon);
             restartClass('defeated');
-            battleMessage.textContent = `${current.defeatedBy || boss.lastAttacker}님이 보스를 처치했습니다!`;
+            battleMessage.textContent = viewMode === 'boss'
+              ? `${current.defeatedBy || boss.lastAttacker || '누군가'}님이 처치했습니다!`
+              : `${current.defeatedBy || boss.lastAttacker || '누군가'}님이 보스를 처치했습니다!`;
             battleMessage.classList.add('kill');
           } else {
             showIdle(latestBoss || boss);
@@ -417,7 +484,8 @@
       }
       lastAppearanceKey = appearanceKey;
 
-      if (boss.isDefeated &&
+      if (viewMode !== 'boss' &&
+          boss.isDefeated &&
           boss.nextStageAtUnixMilliseconds &&
           !bossVisual.classList.contains('hit')) {
         const seconds = Math.max(0, Math.ceil((boss.nextStageAtUnixMilliseconds - Date.now()) / 1000));
