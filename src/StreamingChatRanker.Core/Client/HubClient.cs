@@ -35,7 +35,13 @@ public enum HubClientState
     Disconnected,
     Connecting,
     WaitingForApproval,
-    Connected
+    Connected,
+
+    /// <summary>
+    /// The streamer refused the request or did not answer it. The client stops here so the
+    /// approval window does not keep coming back; call <see cref="HubClient.Retry"/> to ask again.
+    /// </summary>
+    Refused
 }
 
 public sealed record HubChat(
@@ -67,8 +73,10 @@ public sealed class HubClient : IAsyncDisposable
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly CancellationTokenSource _cancellation = new();
     private ClientWebSocket? _socket;
+    private readonly SemaphoreSlim _retrySignal = new(0, 1);
     private Task? _runTask;
     private long _nextId;
+    private volatile bool _refused;
 
     public HubClient(HubClientOptions options)
     {
@@ -83,6 +91,24 @@ public sealed class HubClient : IAsyncDisposable
     public HubClientState State { get; private set; } = HubClientState.Disconnected;
 
     public void Start() => _runTask ??= Task.Run(() => RunAsync(_cancellation.Token));
+
+    /// <summary>Asks for approval again after <see cref="HubClientState.Refused"/>. Does nothing otherwise.</summary>
+    public void Retry()
+    {
+        if (!_refused)
+        {
+            return;
+        }
+
+        try
+        {
+            _retrySignal.Release();
+        }
+        catch (Exception exception) when (exception is SemaphoreFullException or ObjectDisposedException)
+        {
+            // Already asked to retry, or the client was stopped.
+        }
+    }
 
     /// <summary>Sends a request such as "ranking.get" and returns its "data".</summary>
     public async Task<JsonElement> RequestAsync(
@@ -159,16 +185,24 @@ public sealed class HubClient : IAsyncDisposable
             }
             catch (HubRequestException exception)
             {
-                SetState(HubClientState.Disconnected, exception.Message);
+                SetState(_refused ? HubClientState.Refused : HubClientState.Disconnected, exception.Message);
             }
-            catch (Exception exception) when (exception is WebSocketException or IOException or
-                                                  OperationCanceledException or InvalidOperationException)
+            catch (Exception)
             {
+                // Whatever went wrong, keep trying: the app this client lives in should not have to restart.
                 SetState(HubClientState.Disconnected, "연결이 끊어졌습니다. 다시 연결합니다.");
             }
 
             try
             {
+                if (_refused)
+                {
+                    // Asking again by itself would reopen the approval window every few seconds.
+                    await _retrySignal.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    _refused = false;
+                    continue;
+                }
+
                 await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -178,25 +212,56 @@ public sealed class HubClient : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Tries every port at once and keeps the lowest one that answers. One after another would take
+    /// about two seconds per closed port on Windows before "not running" could be reported.
+    /// </summary>
     private async Task<ClientWebSocket?> ConnectAsync(CancellationToken cancellationToken)
     {
-        for (var port = _options.FirstPort; port < _options.FirstPort + _options.PortCount; port++)
+        var attempts = Enumerable.Range(_options.FirstPort, Math.Max(1, _options.PortCount))
+            .Select(port => TryConnectAsync(port, cancellationToken))
+            .ToArray();
+        var sockets = await Task.WhenAll(attempts).ConfigureAwait(false);
+
+        ClientWebSocket? chosen = null;
+        foreach (var socket in sockets)
         {
-            var socket = new ClientWebSocket();
-            try
+            if (socket is null)
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/hub"), timeout.Token).ConfigureAwait(false);
-                return socket;
+                continue;
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+
+            if (chosen is null && !cancellationToken.IsCancellationRequested)
             {
+                chosen = socket;
+            }
+            else
+            {
+                socket.Abort();
                 socket.Dispose();
             }
         }
 
-        return null;
+        cancellationToken.ThrowIfCancellationRequested();
+        return chosen;
+    }
+
+    private static async Task<ClientWebSocket?> TryConnectAsync(int port, CancellationToken cancellationToken)
+    {
+        var socket = new ClientWebSocket();
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/hub"), timeout.Token).ConfigureAwait(false);
+            return socket;
+        }
+        catch (Exception)
+        {
+            // Nothing there, or something that is not Streaming Chat Ranker.
+            socket.Dispose();
+            return null;
+        }
     }
 
     private async Task SignInAsync(ClientWebSocket socket, CancellationToken cancellationToken)
@@ -221,21 +286,30 @@ public sealed class HubClient : IAsyncDisposable
         }
 
         SetState(HubClientState.WaitingForApproval, "Streaming Chat Ranker 창에서 연동을 허용해 주세요.");
-        var result = await RequestAsync(
-            socket,
-            "auth.request",
-            new Dictionary<string, object?>
-            {
-                ["app"] = new Dictionary<string, object?>
+        JsonElement result;
+        try
+        {
+            result = await RequestAsync(
+                socket,
+                "auth.request",
+                new Dictionary<string, object?>
                 {
-                    ["name"] = _options.AppName,
-                    ["developer"] = _options.Developer,
-                    ["description"] = _options.Description,
-                    ["website"] = _options.Website
-                }
-            },
-            TimeSpan.FromSeconds(150),
-            cancellationToken).ConfigureAwait(false);
+                    ["app"] = new Dictionary<string, object?>
+                    {
+                        ["name"] = _options.AppName,
+                        ["developer"] = _options.Developer,
+                        ["description"] = _options.Description,
+                        ["website"] = _options.Website
+                    }
+                },
+                TimeSpan.FromSeconds(150),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (HubRequestException exception) when (exception.Code is "denied" or "timeout")
+        {
+            _refused = true;
+            throw;
+        }
 
         var issued = result.TryGetProperty("token", out var value) ? value.GetString() ?? string.Empty : string.Empty;
         if (issued.Length == 0)
@@ -243,13 +317,20 @@ public sealed class HubClient : IAsyncDisposable
             throw new HubRequestException("bad_response", "연동 토큰을 받지 못했습니다.");
         }
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(_options.TokenFile));
-        if (!string.IsNullOrEmpty(directory))
+        try
         {
-            Directory.CreateDirectory(directory);
-        }
+            var directory = Path.GetDirectoryName(Path.GetFullPath(_options.TokenFile));
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
 
-        File.WriteAllText(_options.TokenFile, issued);
+            File.WriteAllText(_options.TokenFile, issued);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Connected for now; without the saved token the next start asks for approval again.
+        }
     }
 
     private string ReadToken()
@@ -258,7 +339,7 @@ public sealed class HubClient : IAsyncDisposable
         {
             return File.Exists(_options.TokenFile) ? File.ReadAllText(_options.TokenFile).Trim() : string.Empty;
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return string.Empty;
         }
@@ -337,9 +418,10 @@ public sealed class HubClient : IAsyncDisposable
                 using var document = JsonDocument.Parse(payload.GetBuffer().AsMemory(0, (int)payload.Length));
                 Dispatch(document.RootElement);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                // Ignore a message this client version does not understand.
+                // A message this client version does not understand, or a Chat/Ranking/Status
+                // handler that threw: neither may end the connection.
             }
         }
     }
@@ -410,7 +492,14 @@ public sealed class HubClient : IAsyncDisposable
     private void SetState(HubClientState state, string detail)
     {
         State = state;
-        StateChanged?.Invoke(state, detail);
+        try
+        {
+            StateChanged?.Invoke(state, detail);
+        }
+        catch (Exception)
+        {
+            // A handler that throws must not stop the client.
+        }
     }
 
     private static string ReadString(JsonElement element, string name) =>
@@ -441,7 +530,9 @@ public sealed class HubClient : IAsyncDisposable
             }
         }
 
+        State = HubClientState.Disconnected;
         _cancellation.Dispose();
         _sendGate.Dispose();
+        _retrySignal.Dispose();
     }
 }

@@ -372,8 +372,14 @@ async Task HostTestsAsync()
     // Hub: approval, token reuse, events, revoke.
     var approvals = 0;
     var approve = true;
+    var hold = false;
     host.Hub.ApprovalRequested += (_, request) =>
     {
+        if (hold)
+        {
+            return;
+        }
+
         approvals++;
         if (approve)
         {
@@ -495,6 +501,57 @@ async Task HostTestsAsync()
         Check(host.Hub.GetApps().Count == 0, "연동 해제 후 목록에서 제거");
     }
 
+    // A refused request is not repeated until Retry() is called, and a handler that throws
+    // does not end the client.
+    await using (var client = new HubClient(Options()))
+    {
+        var refusedState = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var twoChats = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = 0;
+        client.StateChanged += (state, _) =>
+        {
+            if (state == HubClientState.Refused)
+            {
+                refusedState.TrySetResult();
+            }
+            else if (state == HubClientState.Connected)
+            {
+                connected.TrySetResult();
+            }
+
+            throw new InvalidOperationException("handler bug");
+        };
+        client.Chat += _ =>
+        {
+            if (Interlocked.Increment(ref received) >= 2)
+            {
+                twoChats.TrySetResult();
+            }
+
+            throw new InvalidOperationException("handler bug");
+        };
+
+        var before = approvals;
+        client.Start();
+        Check(await Completed(refusedState.Task) && approvals == before + 1, "거절되면 Refused 상태");
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        Check(approvals == before + 1 && client.State == HubClientState.Refused, "거절 후 스스로 다시 묻지 않음");
+
+        approve = true;
+        client.Retry();
+        Check(await Completed(connected.Task) && approvals == before + 2, "Retry 후 다시 승인 요청");
+
+        host.Pipeline.Accept(new ChatEvent(StreamPlatform.Chzzk, "h1", "Handler1", "a", DateTimeOffset.Now));
+        await host.Pipeline.FlushAsync();
+        host.Pipeline.Accept(new ChatEvent(StreamPlatform.Chzzk, "h2", "Handler2", "b", DateTimeOffset.Now));
+        await host.Pipeline.FlushAsync();
+        Check(await Completed(twoChats.Task) && client.State == HubClientState.Connected, "핸들러 오류에도 연결 유지");
+
+        approve = false;
+        host.Hub.Revoke(host.Hub.GetApps()[0].Id);
+    }
+
     // Without a token nothing but ping/auth is served.
     using (var socket = new System.Net.WebSockets.ClientWebSocket())
     {
@@ -512,6 +569,40 @@ async Task HostTestsAsync()
         await SendJsonAsync(socket, "{\"id\":\"3\",\"type\":\"auth.request\",\"app\":{\"name\":\"Denied\",\"developer\":\"x\"}}");
         var denied = await ReceiveJsonAsync(socket);
         Check(denied.GetProperty("error").GetProperty("code").GetString() == "denied", "거절한 앱은 연결 안 됨");
+    }
+
+    // An app that goes away while its request is waiting takes the question back,
+    // and the connection keeps answering other requests meanwhile.
+    {
+        ApprovalRequest? waiting = null;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Hold(object? sender, ApprovalRequest request)
+        {
+            waiting = request;
+            asked.TrySetResult();
+        }
+
+        host.Hub.ApprovalRequested += Hold;
+        hold = true;
+        using (var socket = new System.Net.WebSockets.ClientWebSocket())
+        {
+            await socket.ConnectAsync(new Uri(host.HubUrl), CancellationToken.None);
+            await ReceiveJsonAsync(socket);
+            await SendJsonAsync(socket, "{\"id\":\"1\",\"type\":\"auth.request\",\"app\":{\"name\":\"Leaver\",\"developer\":\"x\"}}");
+            Check(await Completed(asked.Task), "승인 요청 전달");
+            await SendJsonAsync(socket, "{\"id\":\"2\",\"type\":\"ping\"}");
+            var pong = await ReceiveJsonAsync(socket);
+            Check(pong.GetProperty("id").GetString() == "2" && pong.GetProperty("ok").GetBoolean(), "승인 대기 중에도 다른 요청 응답");
+            await SendJsonAsync(socket, "{\"id\":\"3\",\"type\":\"auth.request\",\"app\":{\"name\":\"Leaver\",\"developer\":\"x\"}}");
+            var busy = await ReceiveJsonAsync(socket);
+            Check(busy.GetProperty("error").GetProperty("code").GetString() == "busy", "승인 대기 중 중복 요청은 busy");
+            socket.Abort();
+        }
+
+        Check(waiting is not null && await Completed(waiting.Decision) && !waiting.Decision.Result,
+            "요청한 앱이 사라지면 승인 요청 철회");
+        host.Hub.ApprovalRequested -= Hold;
+        hold = false;
     }
 
     // Server-sent events deliver the ranking immediately.

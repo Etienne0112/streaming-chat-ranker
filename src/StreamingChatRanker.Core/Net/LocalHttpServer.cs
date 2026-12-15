@@ -144,7 +144,7 @@ public sealed class LocalHttpServer : IAsyncDisposable
                 var listener = new TcpListener(IPAddress.Loopback, port);
                 listener.Start();
                 _listener = listener;
-                Port = port;
+                Port = ((IPEndPoint)listener.LocalEndpoint).Port;
                 _acceptTask = AcceptLoopAsync(listener, _cancellation.Token);
                 return;
             }

@@ -257,6 +257,8 @@ public sealed class HubService : IAsyncDisposable
             _connections.Add(connection);
         }
 
+        // Cancelled when this connection ends, so an approval nobody waits for any more is withdrawn.
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var sendTask = connection.RunSendLoopAsync(cancellationToken);
         try
         {
@@ -294,10 +296,10 @@ public sealed class HubService : IAsyncDisposable
                     continue;
                 }
 
-                await HandleMessageAsync(
+                HandleMessage(
                     connection,
                     Encoding.UTF8.GetString(payload.GetBuffer(), 0, (int)payload.Length),
-                    cancellationToken).ConfigureAwait(false);
+                    lifetime.Token);
             }
         }
         catch (Exception exception) when (exception is WebSocketException or IOException or OperationCanceledException)
@@ -311,6 +313,19 @@ public sealed class HubService : IAsyncDisposable
             {
                 _connections.Remove(connection);
                 wasApp = connection.App is not null;
+            }
+
+            lifetime.Cancel();
+            if (connection.Approval is { } approval)
+            {
+                try
+                {
+                    await approval.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Withdrawn with the connection.
+                }
             }
 
             connection.Complete();
@@ -330,7 +345,7 @@ public sealed class HubService : IAsyncDisposable
         }
     }
 
-    private async Task HandleMessageAsync(HubConnection connection, string text, CancellationToken cancellationToken)
+    private void HandleMessage(HubConnection connection, string text, CancellationToken cancellationToken)
     {
         JsonDocument document;
         try
@@ -362,7 +377,15 @@ public sealed class HubService : IAsyncDisposable
                     return;
 
                 case "auth.request":
-                    await HandleAuthRequestAsync(connection, id, root, cancellationToken).ConfigureAwait(false);
+                    if (connection.Approval is { IsCompleted: false })
+                    {
+                        connection.Send(Error(id, type, "busy", "이미 연동 요청을 처리하는 중입니다."));
+                        return;
+                    }
+
+                    // Waits for the streamer in the background, so this connection keeps being read
+                    // and a client that goes away meanwhile is noticed.
+                    connection.Approval = HandleAuthRequestAsync(connection, id, root.Clone(), cancellationToken);
                     return;
 
                 case "auth":
@@ -480,6 +503,12 @@ public sealed class HubService : IAsyncDisposable
                 request.Deny();
                 connection.Send(Error(id, "auth.request", "timeout", "승인 대기 시간이 지났습니다."));
                 return;
+            }
+            catch (OperationCanceledException)
+            {
+                // The app went away before the streamer answered: take the question back.
+                request.Deny();
+                throw;
             }
         }
         finally
@@ -647,6 +676,9 @@ public sealed class HubService : IAsyncDisposable
         public RegisteredApp? App { get; set; }
         public HashSet<string> Subscriptions { get; } = new(StringComparer.Ordinal);
         public int DeniedCount { get; set; }
+
+        /// <summary>The approval this connection is waiting for, if any.</summary>
+        public Task? Approval { get; set; }
 
         public void Send(string json) => _outgoing.Writer.TryWrite(json);
 
