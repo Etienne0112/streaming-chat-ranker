@@ -33,6 +33,11 @@ public partial class MainWindow : Window
     private static readonly Brush BusyBrush = PlatformVisuals.Frozen("#F5B94A");
     private static readonly Brush BadBrush = PlatformVisuals.Frozen("#F2777A");
     private static readonly Brush IdleBrush = PlatformVisuals.Frozen("#8A96A3");
+    private static readonly Brush MedalTextBrush = PlatformVisuals.Frozen("#1B1407");
+    private static readonly Brush[] MedalBrushes =
+    [
+        PlatformVisuals.Frozen("#F5C451"), PlatformVisuals.Frozen("#C5CED8"), PlatformVisuals.Frozen("#D9955B")
+    ];
 
     private readonly AppHost _host;
     private readonly StartOptions _options;
@@ -71,6 +76,7 @@ public partial class MainWindow : Window
 
         PlatformCards.ItemsSource = PlatformInfo.All.Select(platform => _cards[platform]).ToArray();
         LoadSettingsIntoControls();
+        InitializeOverlayStyle();
         RefreshCards();
 
         _host.Pipeline.ChatProcessed += (_, chat) =>
@@ -110,10 +116,10 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 this,
-                $"예전 버전(CHZZK Chat Ranker)의 기록을 가져왔습니다.\n\n" +
+                $"예전 버전(CHZZK Chat Ranker) 기록을 가져왔어요.\n\n" +
                 $"· {imported.Days:N0}일치 랭킹, 시청자 {imported.Users:N0}명, 채팅 {imported.Messages:N0}개\n" +
-                "· 예전 기록 폴더는 그대로 남아 있습니다.\n\n" +
-                "보스전은 별도 앱(Chat Boss Battle)으로 옮겨졌습니다. '연동 앱' 화면에서 안내를 볼 수 있어요.",
+                "· 예전 기록 폴더는 손대지 않고 그대로 뒀어요.\n\n" +
+                "보스전은 따로 받는 앱(Chat Boss Battle)이 됐어요. '연동 앱' 화면에 안내가 있어요.",
                 "Streaming Chat Ranker",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -149,6 +155,11 @@ public partial class MainWindow : Window
         {
             RefreshDataSummary();
         }
+
+        if (NavOverlay.IsChecked == true)
+        {
+            RenderPreview();
+        }
     }
 
     private static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -172,6 +183,8 @@ public partial class MainWindow : Window
             _shownDateKey = snapshot.DateKey;
             ShowRanking(snapshot);
         }
+
+        RefreshPreviewIfChanged();
 
         if (_statusDirty)
         {
@@ -243,7 +256,8 @@ public partial class MainWindow : Window
                 RankText = row.Rank.ToString(CultureInfo.InvariantCulture),
                 Nickname = row.Nickname,
                 CountText = row.Count.ToString("N0", CultureInfo.CurrentCulture) + "회",
-                IsFirst = row.Rank == 1,
+                MedalBrush = row.Rank <= 3 ? MedalBrushes[row.Rank - 1] : Brushes.Transparent,
+                RankBrush = row.Rank <= 3 ? MedalTextBrush : IdleBrush,
                 BarWidth = new GridLength(ratio, GridUnitType.Star),
                 RestWidth = new GridLength(1 - ratio, GridUnitType.Star)
             };
@@ -298,12 +312,12 @@ public partial class MainWindow : Window
             card.OfficialAvailable = notReady is null;
             var token = _host.Tokens.Get(platform);
             card.AccountText = token is null
-                ? "로그인하면 내 방송 채팅을 공식 방식으로 받아옵니다."
+                ? "로그인하면 내 방송 채팅을 공식 방식으로 받아와요."
                 : "로그인됨: " + (token.UserName.Length > 0 ? token.UserName : "내 계정");
             card.LoginButtonText = token is null ? "로그인" : "로그아웃";
             card.OfficialNote = card.IsOfficial
-                ? "공식 연결은 플랫폼이 제공하는 방식이라 안정적입니다."
-                : notReady ?? "공식 연결로 바꾸면 로그인 한 번으로 더 안정적으로 연결됩니다.";
+                ? "공식 연결은 플랫폼이 열어 둔 방식이라 잘 안 끊겨요."
+                : notReady ?? "공식 연결로 바꾸면 로그인 한 번으로 더 안정적으로 붙어요.";
 
             var brush = StateBrush(status.State);
             card.StatusBrush = brush;
@@ -502,12 +516,12 @@ public partial class MainWindow : Window
         BatchBox.Text = settings.BatchUpdateSeconds.ToString("0.##", CultureInfo.InvariantCulture);
         DayStartBox.Text = settings.DayStartHour.ToString(CultureInfo.InvariantCulture);
         ExcludedNamesBox.Text = string.Join(Environment.NewLine, settings.ExcludedNames);
-        UpdateStatus.Text = $"지금 버전은 {App.CurrentVersion.ToString(3)}입니다.";
+        UpdateStatus.Text = $"지금 버전은 {App.CurrentVersion.ToString(3)}이에요.";
 
         if (_host.Server.Port != AppHost.DefaultPort)
         {
             OverlayPortNote.Text =
-                $"기본 주소({AppHost.DefaultPort})를 다른 프로그램이 쓰고 있어 이번에는 {_host.Server.Port}번을 씁니다. " +
+                $"기본 주소({AppHost.DefaultPort})를 다른 프로그램이 쓰고 있어서 이번에는 {_host.Server.Port}번을 써요. " +
                 "OBS에 넣어 둔 주소와 다르면 위 주소로 바꿔 주세요.";
             OverlayPortNote.Visibility = Visibility.Visible;
         }
@@ -558,6 +572,7 @@ public partial class MainWindow : Window
             settings.OverlayShowPlatformIcons = icons;
         });
         ShowOverlayUrl();
+        RenderPreview();
     }
 
     private void OverlayOption_Click(object sender, RoutedEventArgs e) => SaveOverlayOptions();
@@ -608,7 +623,7 @@ public partial class MainWindow : Window
             StateBrush = app.Connections > 0 ? GoodBrush : IdleBrush,
             Receives = app.Subscriptions.Count > 0
                 ? "받는 정보: " + string.Join(", ", app.Subscriptions.Select(name => names.GetValueOrDefault(name, name)))
-                : "받는 정보: 연결되면 표시됩니다"
+                : "받는 정보: 연결되면 나와요"
         }).ToArray();
         AppList.ItemsSource = rows;
         AppsEmpty.Visibility = Visible(rows.Length == 0);
@@ -623,7 +638,7 @@ public partial class MainWindow : Window
 
         var answer = MessageBox.Show(
             this,
-            $"'{row.Name}' 연동을 해제할까요?\n이 앱은 더 이상 채팅과 랭킹을 받지 못하고, 다시 쓰려면 새로 허용해야 합니다.",
+            $"'{row.Name}' 연동을 끊을까요?\n이 앱은 채팅과 랭킹을 더 받지 못해요. 다시 쓰려면 새로 허용해야 합니다.",
             "연동 해제",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question,
@@ -736,8 +751,8 @@ public partial class MainWindow : Window
     {
         var all = _host.Store.GetRanking(RankingPeriod.All, 1);
         DataSummary.Text = all.TotalMessages == 0
-            ? "아직 저장된 기록이 없습니다."
-            : $"{all.RangeStart}부터 채팅 {all.TotalMessages:N0}개, 시청자 {all.ParticipantCount:N0}명의 기록이 있습니다.";
+            ? "아직 쌓인 기록이 없어요."
+            : $"{all.RangeStart}부터 채팅 {all.TotalMessages:N0}개, 시청자 {all.ParticipantCount:N0}명의 기록이 있어요.";
     }
 
     private void ExportCsv_Click(object sender, RoutedEventArgs e)
@@ -760,7 +775,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this, "파일을 저장하지 못했습니다.\n\n" + exception.Message, "Streaming Chat Ranker",
+            MessageBox.Show(this, "파일을 저장하지 못했어요.\n\n" + exception.Message, "Streaming Chat Ranker",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -772,7 +787,7 @@ public partial class MainWindow : Window
     {
         var answer = MessageBox.Show(
             this,
-            "오늘 랭킹을 0으로 되돌릴까요?\n주간·월간·전체 랭킹에서도 오늘 채팅만큼 빠지며, 되돌릴 수 없습니다.",
+            "오늘 랭킹을 0으로 돌릴까요?\n주간·월간·전체 랭킹에서도 오늘 채팅만큼 빠져요. 한번 지우면 되살릴 수 없습니다.",
             "오늘 랭킹 초기화",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
@@ -788,7 +803,7 @@ public partial class MainWindow : Window
     {
         var answer = MessageBox.Show(
             this,
-            "모든 날짜의 랭킹 기록을 삭제할까요?\n오늘·주간·월간·전체 랭킹이 모두 사라지며, 되돌릴 수 없습니다. (설정과 연동 앱은 그대로 둡니다.)",
+            "랭킹 기록을 전부 지울까요?\n오늘·주간·월간·전체 랭킹이 다 사라지고 되살릴 수 없습니다.\n설정과 연동 앱은 그대로 남아요.",
             "전체 기록 삭제",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
@@ -809,7 +824,7 @@ public partial class MainWindow : Window
         CheckUpdateButton.IsEnabled = false;
         if (!quiet)
         {
-            UpdateStatus.Text = "새 버전을 확인하는 중입니다…";
+            UpdateStatus.Text = "새 버전이 있는지 보는 중이에요…";
         }
 
         try
@@ -817,7 +832,7 @@ public partial class MainWindow : Window
             _pendingUpdate = await _updates.CheckAsync();
             if (_pendingUpdate is { } update)
             {
-                var text = $"새 버전 {update.Version.ToString(3)}이 나왔습니다. (지금 버전 {App.CurrentVersion.ToString(3)})";
+                var text = $"새 버전 {update.Version.ToString(3)}이 나왔어요. (지금 버전 {App.CurrentVersion.ToString(3)})";
                 UpdateStatus.Text = text;
                 UpdateBannerText.Text = $"새 버전 {update.Version.ToString(3)}";
                 UpdateBanner.Visibility = Visibility.Visible;
@@ -825,7 +840,7 @@ public partial class MainWindow : Window
             }
             else if (!quiet)
             {
-                UpdateStatus.Text = $"최신 버전입니다. (버전 {App.CurrentVersion.ToString(3)})";
+                UpdateStatus.Text = $"최신 버전이에요. (버전 {App.CurrentVersion.ToString(3)})";
             }
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or
@@ -833,7 +848,7 @@ public partial class MainWindow : Window
         {
             if (!quiet)
             {
-                UpdateStatus.Text = "새 버전을 확인하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+                UpdateStatus.Text = "새 버전을 확인하지 못했어요. 인터넷이 되는지 보고 다시 눌러 주세요.";
             }
         }
         finally
@@ -851,7 +866,7 @@ public partial class MainWindow : Window
 
         var answer = MessageBox.Show(
             this,
-            $"버전 {update.Version.ToString(3)}을 내려받아 설치할까요?\n설치하는 동안 앱이 잠시 꺼졌다가 다시 켜집니다. 랭킹 기록은 그대로 유지됩니다.",
+            $"버전 {update.Version.ToString(3)}을 받아서 설치할까요?\n앱이 잠깐 꺼졌다가 다시 켜져요. 랭킹 기록은 그대로 남습니다.",
             "업데이트",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -879,13 +894,13 @@ public partial class MainWindow : Window
                 return;
             }
 
-            UpdateStatus.Text = "이 폴더에는 자동으로 설치할 수 없어 내려받기 페이지를 엽니다.";
+            UpdateStatus.Text = "이 폴더에서는 알아서 바꿔 끼울 수 없어서 내려받기 페이지를 열었어요.";
             OpenInBrowser(update.PageUrl.Length > 0 ? update.PageUrl : UpdateService.ReleasesPage);
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException or
                                               InvalidOperationException or UnauthorizedAccessException)
         {
-            UpdateStatus.Text = "업데이트를 내려받지 못했습니다. " + exception.Message;
+            UpdateStatus.Text = "업데이트를 받지 못했어요. " + exception.Message;
             UpdateBannerText.Text = $"새 버전 {update.Version.ToString(3)}";
         }
         finally
@@ -937,6 +952,7 @@ public partial class MainWindow : Window
 
         _closing = true;
         _refreshTimer.Stop();
+        FlushStyleSave();
         Hide();
         try
         {
@@ -1014,6 +1030,20 @@ public partial class MainWindow : Window
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             SavePng(RootGrid, Path.Combine(directory, name + ".png"));
         }
+
+        // The overlay page once more with a different look, to see the options take effect.
+        NavOverlay.IsChecked = true;
+        ChangeStyle(style =>
+        {
+            style.ApplyPreset(OverlayPreset.All.First(preset => preset.Id == "neon"));
+            style.Title = "오늘의 수다왕";
+            style.ShowFooter = false;
+            style.Scale = 120;
+        });
+        await Task.Delay(300);
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        SavePng(RootGrid, Path.Combine(directory, "3-overlay-styled.png"));
+        NavDashboard.IsChecked = true;
     }
 
     private static void SavePng(FrameworkElement element, string path)

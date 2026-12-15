@@ -51,7 +51,7 @@ public sealed class ChzzkOfficialAuth(OfficialApiConfig config, HttpClient httpC
             .ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
         {
-            throw new LoginRequiredException("치지직 로그인이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("치지직 로그인 기한이 지났어요. 다시 로그인해 주세요.");
         }
 
         response.EnsureSuccessStatusCode();
@@ -63,7 +63,7 @@ public sealed class ChzzkOfficialAuth(OfficialApiConfig config, HttpClient httpC
         var refreshToken = ChzzkOpenApi.ReadString(content, "refreshToken");
         if (accessToken.Length == 0)
         {
-            throw new LoginRequiredException("치지직 로그인 정보를 받지 못했습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("치지직 로그인 정보를 받지 못했어요. 다시 로그인해 주세요.");
         }
 
         var expiresIn = int.TryParse(ChzzkOpenApi.ReadString(content, "expiresIn"), out var seconds) && seconds > 0
@@ -105,7 +105,7 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
 
     protected override async Task ConnectOnceAsync(string target, CancellationToken cancellationToken)
     {
-        RaiseStatus(ConnectionState.Connecting, "로그인 확인 중", "치지직 로그인 정보를 확인하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "로그인 확인 중", "치지직 로그인 정보를 확인하는 중이에요.");
         var token = await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -127,10 +127,10 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
         var sessionUrl = ChzzkOpenApi.ReadString(ChzzkOpenApi.Content(session), "url");
         if (!SocketIoV2.TryBuildWebSocketUri(sessionUrl, out var socketUri))
         {
-            throw new InvalidOperationException("치지직 세션 주소를 받지 못했습니다.");
+            throw new InvalidOperationException("치지직 세션 주소를 받지 못했어요.");
         }
 
-        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "치지직 세션에 연결하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "치지직 세션에 연결하는 중이에요.");
         using var socket = new ClientWebSocket();
         lock (_socketGate)
         {
@@ -243,7 +243,7 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
                     if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                     {
                         throw new LoginRequiredException(
-                            "치지직 채팅 읽기 권한이 없습니다. 다시 로그인하고 권한을 허용해 주세요.");
+                            "치지직 채팅을 읽을 권한이 없어요. 다시 로그인하면서 권한을 허용해 주세요.");
                     }
 
                     response.EnsureSuccessStatusCode();
@@ -252,12 +252,12 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
                 return false;
 
             case "subscribed":
-                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
                 return false;
 
             case "revoked":
                 _tokens.Remove(StreamPlatform.Chzzk);
-                throw new LoginRequiredException("치지직에서 연결 권한이 해제되었습니다. 다시 로그인해 주세요.");
+                throw new LoginRequiredException("치지직 쪽에서 연결 권한이 풀렸어요. 다시 로그인해 주세요.");
 
             default:
                 return false;
@@ -267,7 +267,7 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
     private async Task<OAuthToken> EnsureTokenAsync(CancellationToken cancellationToken)
     {
         var token = _tokens.Get(StreamPlatform.Chzzk)
-                    ?? throw new LoginRequiredException("치지직 로그인이 필요합니다.");
+                    ?? throw new LoginRequiredException("치지직 로그인이 필요해요.");
         if (token.ExpiresAt - DateTimeOffset.UtcNow > TimeSpan.FromMinutes(10))
         {
             return token;
@@ -276,7 +276,7 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
         if (token.RefreshToken.Length == 0)
         {
             _tokens.Remove(StreamPlatform.Chzzk);
-            throw new LoginRequiredException("치지직 로그인이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("치지직 로그인 기한이 지났어요. 다시 로그인해 주세요.");
         }
 
         try
@@ -301,7 +301,7 @@ public sealed class ChzzkOfficialSource : ChatSourceBase
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             _tokens.Remove(StreamPlatform.Chzzk);
-            throw new LoginRequiredException("치지직 로그인이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("치지직 로그인 기한이 지났어요. 다시 로그인해 주세요.");
         }
 
         response.EnsureSuccessStatusCode();

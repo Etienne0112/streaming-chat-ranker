@@ -73,7 +73,8 @@ public sealed class RankRow(string platformId) : BadgedRow(platformId)
     public required string RankText { get; init; }
     public required string Nickname { get; init; }
     public required string CountText { get; init; }
-    public required bool IsFirst { get; init; }
+    public required Brush MedalBrush { get; init; }
+    public required Brush RankBrush { get; init; }
     public required GridLength BarWidth { get; init; }
     public required GridLength RestWidth { get; init; }
 }

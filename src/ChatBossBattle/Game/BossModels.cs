@@ -22,6 +22,9 @@ public sealed class BossSettings
     public int HitAnimationMilliseconds { get; set; } = 550;
     public double NextStageDelaySeconds { get; set; } = 4;
     public List<BossStageConfig> Stages { get; set; } = BossStageConfig.CreateDefaults();
+
+    /// <summary>How the OBS overlay looks. A settings file from before this existed gets the defaults.</summary>
+    public BossOverlayStyle OverlayStyle { get; set; } = new();
 }
 
 public sealed class BossStageConfig
@@ -161,11 +164,13 @@ public sealed record BossSnapshot(
     int StageCount);
 
 /// <summary>The JSON served at /api/state.</summary>
+/// <param name="StyleRevision">Changes whenever settings are saved; the overlay then asks /api/style again.</param>
 public sealed record BossState(
     long Revision,
     bool BossEnabled,
     double BatchUpdateSeconds,
-    BossSnapshot Boss);
+    BossSnapshot Boss,
+    long StyleRevision);
 
 /// <summary>One counted chat: a stable user id and the name to show.</summary>
 public readonly record struct BossHit(string UserKey, string Nickname);

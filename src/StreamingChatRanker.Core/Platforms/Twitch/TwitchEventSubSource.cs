@@ -95,7 +95,7 @@ public sealed class TwitchAuth(OfficialApiConfig config, HttpClient httpClient)
             .ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
         {
-            throw new LoginRequiredException("트위치 로그인이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("트위치 로그인 기한이 지났어요. 다시 로그인해 주세요.");
         }
 
         response.EnsureSuccessStatusCode();
@@ -113,7 +113,7 @@ public sealed class TwitchAuth(OfficialApiConfig config, HttpClient httpClient)
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            throw new LoginRequiredException("트위치 로그인이 만료되었습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("트위치 로그인 기한이 지났어요. 다시 로그인해 주세요.");
         }
 
         response.EnsureSuccessStatusCode();
@@ -167,11 +167,11 @@ public sealed class TwitchEventSubSource : ChatSourceBase
 
     protected override async Task ConnectOnceAsync(string target, CancellationToken cancellationToken)
     {
-        RaiseStatus(ConnectionState.Connecting, "로그인 확인 중", "트위치 로그인 정보를 확인하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "로그인 확인 중", "트위치 로그인 정보를 확인하는 중이에요.");
         var token = await EnsureTokenAsync(cancellationToken).ConfigureAwait(false);
         ChannelName = token.UserName;
 
-        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "트위치 이벤트 서버에 연결하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "트위치 이벤트 서버에 연결하는 중이에요.");
         using var socket = new ClientWebSocket();
         lock (_socketGate)
         {
@@ -210,7 +210,7 @@ public sealed class TwitchEventSubSource : ChatSourceBase
                 {
                     case "session_welcome":
                         await SubscribeAsync(message.SessionId, token, cancellationToken).ConfigureAwait(false);
-                        RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                        RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
                         break;
 
                     case "notification" when message.Chat is not null:
@@ -254,7 +254,7 @@ public sealed class TwitchEventSubSource : ChatSourceBase
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             _tokens.Remove(StreamPlatform.Twitch);
-            throw new LoginRequiredException("트위치 채팅 읽기 권한이 없습니다. 다시 로그인해 주세요.");
+            throw new LoginRequiredException("트위치 채팅을 읽을 권한이 없어요. 다시 로그인해 주세요.");
         }
 
         response.EnsureSuccessStatusCode();
@@ -263,7 +263,7 @@ public sealed class TwitchEventSubSource : ChatSourceBase
     private async Task<OAuthToken> EnsureTokenAsync(CancellationToken cancellationToken)
     {
         var token = _tokens.Get(StreamPlatform.Twitch)
-                    ?? throw new LoginRequiredException("트위치 로그인이 필요합니다.");
+                    ?? throw new LoginRequiredException("트위치 로그인이 필요해요.");
         try
         {
             if (token.ExpiresAt - DateTimeOffset.UtcNow < TimeSpan.FromMinutes(10))

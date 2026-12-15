@@ -39,7 +39,7 @@ public sealed class BossHost : IAsyncDisposable
         Game = new BossGame(DataDirectory);
         Assets = new BossAssetManager(Game.AssetDirectory);
         Batcher = new BossBatcher(Game);
-        Overlay = new BossOverlayServer(() => Game.GetState(), Assets);
+        Overlay = new BossOverlayServer(() => Game.GetState(), () => Game.GetOverlayStyleResponse(), Assets);
     }
 
     public string DataDirectory { get; }

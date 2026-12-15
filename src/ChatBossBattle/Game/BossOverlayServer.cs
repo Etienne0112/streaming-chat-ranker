@@ -5,7 +5,8 @@ namespace ChatBossBattle.Game;
 
 /// <summary>
 /// Serves the OBS boss overlay on this computer only:
-/// /overlay (the page), /api/state (what the page polls), /assets/{file} (boss images), /health.
+/// /overlay (the page), /api/state (what the page polls), /api/style (how the page looks),
+/// /assets/{file} (boss images), /health.
 /// </summary>
 public sealed class BossOverlayServer : IAsyncDisposable
 {
@@ -16,15 +17,19 @@ public sealed class BossOverlayServer : IAsyncDisposable
     private readonly LocalHttpServer _server = new();
     private readonly BossAssetManager _assets;
 
-    public BossOverlayServer(Func<BossState> stateProvider, BossAssetManager assets)
+    /// <param name="stateProvider">The fight right now; carries the style revision the page watches.</param>
+    /// <param name="styleProvider">The saved look, already in the shape the page reads.</param>
+    public BossOverlayServer(Func<BossState> stateProvider, Func<object> styleProvider, BossAssetManager assets)
     {
         ArgumentNullException.ThrowIfNull(stateProvider);
+        ArgumentNullException.ThrowIfNull(styleProvider);
         _assets = assets ?? throw new ArgumentNullException(nameof(assets));
         var overlayHtml = LoadOverlayHtml();
 
         _server.MapGet("/", _ => LocalResponse.Html(overlayHtml));
         _server.MapGet("/overlay", _ => LocalResponse.Html(overlayHtml));
         _server.MapGet("/api/state", _ => LocalResponse.Json(stateProvider()));
+        _server.MapGet("/api/style", _ => LocalResponse.Json(styleProvider()));
         _server.MapGet("/health", _ => LocalResponse.Text("ok"));
         _server.MapGetPrefix(AssetPrefix, ServeAssetAsync);
     }

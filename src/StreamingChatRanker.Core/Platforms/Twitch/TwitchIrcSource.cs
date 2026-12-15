@@ -68,7 +68,7 @@ public sealed partial class TwitchIrcSource : ChatSourceBase
     protected override async Task ConnectOnceAsync(string login, CancellationToken cancellationToken)
     {
         ChannelName = login;
-        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "트위치 채팅 서버에 연결하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "트위치 채팅 서버에 연결하는 중이에요.");
 
         using var socket = new ClientWebSocket();
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -102,7 +102,7 @@ public sealed partial class TwitchIrcSource : ChatSourceBase
                 }
                 catch (OperationCanceledException) when (!joined && !cancellationToken.IsCancellationRequested)
                 {
-                    throw new InvalidOperationException("트위치 채널을 찾지 못했습니다. 채널 아이디를 확인해 주세요.");
+                    throw new InvalidOperationException("트위치 채널을 못 찾았어요. 채널 아이디를 다시 봐 주세요.");
                 }
 
                 if (text is null)
@@ -125,7 +125,7 @@ public sealed partial class TwitchIrcSource : ChatSourceBase
                             if (!joined)
                             {
                                 joined = true;
-                                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
                             }
 
                             break;

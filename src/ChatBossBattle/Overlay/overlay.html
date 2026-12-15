@@ -5,24 +5,74 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chat Boss Battle</title>
   <style>
+    /*
+      Parts of the overlay. These class names stay the same between versions, so custom CSS can rely on them.
+        .boss-panel      everything; the background and corners chosen in the app are drawn here
+        .boss-head       the line above the boss, holding .stage-label ("STAGE 3") and .boss-name
+        .boss-stage      the area the boss stands in
+        .boss-visual     the boss itself; has .hit, .spawn or .defeated while that motion plays
+        .boss-image      the boss picture
+        .boss-fallback   the emoji shown when the boss has no picture
+        .battle-message  who attacked; has .kill when it names who defeated the boss
+        .hp-row          the line above the bar, holding .hp-label ("BOSS HP") and .hp-value (the numbers)
+        .hp-track        the groove of the health bar
+        .hp-fill         the filled part of the bar; has .low at 25% health or less
+      Classes on <body> follow the app's switches: no-boss, no-name, no-stage, no-message, no-hp-label,
+      no-hp-numbers, no-hp-bar, shadow, no-hit-motion, and clear when there is no background.
+      Everything the app's "꾸미기" options change is a variable below. Custom CSS can set them too.
+    */
     :root {
       color-scheme: dark;
       --accent: #00ffa3;
-      --muted: #9aa7af;
+      --accent-rgb: 0, 255, 163;
+      --accent-deep: #00d889;
+      --text: #ffffff;
+      --text-rgb: 255, 255, 255;
+      --bg-rgb: 12, 15, 20;
+      --bg-opacity: 0;
+      --radius: 18px;
+      --scale: 1;
+      --font: Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
       --hit-duration: 550ms;
     }
     * { box-sizing: border-box; }
-    /* An OBS browser source: no cards, no page background, only the boss and its health bar. */
+    /* An OBS browser source: no page background, only the boss and its health bar. */
     html, body { margin: 0; width: 100%; min-height: 100%; background: transparent; }
     body {
       padding: 0;
       overflow: hidden;
-      color: #fff;
-      font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+      color: var(--text);
+      font-family: var(--font);
     }
     [hidden] { display: none !important; }
-    .boss-panel { position: relative; width: 100%; }
-    .boss-arena {
+    .boss-panel {
+      position: relative;
+      width: 100%;
+      padding: 14px 16px 18px;
+      border: 1px solid rgba(var(--text-rgb), calc(.1 * var(--bg-opacity)));
+      border-radius: var(--radius);
+      background: rgba(var(--bg-rgb), var(--bg-opacity));
+      zoom: var(--scale);
+    }
+    body.clear .boss-panel { padding: 0; border: 0; }
+    .boss-head {
+      display: flex;
+      justify-content: center;
+      align-items: baseline;
+      gap: 10px;
+      min-height: 30px;
+      margin: 0 4px 6px;
+    }
+    .stage-label { flex: none; color: var(--accent); font-size: 12px; font-weight: 800; letter-spacing: .12em; }
+    .boss-name {
+      overflow: hidden;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -.02em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .boss-stage {
       position: relative;
       z-index: 1;
       display: grid;
@@ -54,11 +104,10 @@
     .battle-message {
       min-height: 28px;
       margin: 0 0 12px;
-      color: #dbe4e7;
+      color: rgba(var(--text-rgb), .88);
       font-size: 14px;
       font-weight: 750;
       text-align: center;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, .9);
     }
     .battle-message.kill { color: #ff8392; font-size: 17px; }
     .hp-row {
@@ -66,27 +115,33 @@
       justify-content: space-between;
       align-items: center;
       margin: 0 4px 8px;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, .9);
     }
-    .hp-label { color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .1em; }
-    .hp-value { font-size: 13px; font-weight: 850; }
+    .hp-label { color: rgba(var(--text-rgb), .62); font-size: 11px; font-weight: 800; letter-spacing: .1em; }
+    .hp-value { margin-left: auto; font-size: 13px; font-weight: 850; }
     .hp-track {
       height: 18px;
       margin: 0 4px;
       overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, .09);
-      border-radius: 999px;
+      border: 1px solid rgba(var(--text-rgb), .09);
+      border-radius: var(--radius);
       background: rgba(0, 0, 0, .34);
     }
     .hp-fill {
       width: 100%;
       height: 100%;
       border-radius: inherit;
-      background: linear-gradient(90deg, #00d889, var(--accent));
-      box-shadow: 0 0 18px rgba(0, 255, 163, .35);
+      background: linear-gradient(90deg, var(--accent-deep), var(--accent));
+      box-shadow: 0 0 18px rgba(var(--accent-rgb), .35);
       transition: width .4s ease, background .25s ease;
     }
     .hp-fill.low { background: linear-gradient(90deg, #ff4d65, #ff8b57); box-shadow: 0 0 18px rgba(255, 77, 101, .35); }
+
+    body.no-boss .boss-stage, body.no-name .boss-name, body.no-stage .stage-label,
+    body.no-name.no-stage .boss-head, body.no-message .battle-message,
+    body.no-hp-label .hp-label, body.no-hp-numbers .hp-value,
+    body.no-hp-label.no-hp-numbers .hp-row, body.no-hp-bar .hp-track { display: none; }
+    body.shadow .boss-head, body.shadow .battle-message, body.shadow .hp-row { text-shadow: 0 2px 8px rgba(0, 0, 0, .9); }
+    body.no-hit-motion .boss-visual.hit { animation: none; }
 
     @keyframes bossHit {
       0%, 100% { transform: translate(0, 0) rotate(0); filter: brightness(1); }
@@ -101,10 +156,15 @@
       body { overflow: auto; }
     }
   </style>
+  <style id="custom-css"></style>
 </head>
-<body>
+<body class="no-name no-stage shadow clear">
   <section class="boss-panel" id="bossBoard" hidden>
-    <div class="boss-arena">
+    <div class="boss-head">
+      <span class="stage-label" id="stageLabel">STAGE 1</span>
+      <span class="boss-name" id="bossName"></span>
+    </div>
+    <div class="boss-stage">
       <div class="boss-visual" id="bossVisual">
         <img class="boss-image" id="bossImage" alt="" hidden>
         <div class="boss-fallback" id="bossFallback">👾</div>
@@ -119,19 +179,96 @@
   </section>
 
   <script>
+    // Address options, for this one browser source only (otherwise the app's "꾸미기" settings apply):
+    //   &accent=RRGGBB  &text=RRGGBB  &bg=RRGGBB  &opacity=0..100  &font=…  &scale=50..200  &radius=0..40
+    //   &hide=part,part  &show=part,part   parts: boss, name, stage, message, hplabel, hpnumbers, hpbar
+    //   &css=0 (leave out the custom CSS)
+    const params = new URLSearchParams(location.search);
     const bossBoard = document.querySelector('#bossBoard');
     const bossVisual = document.querySelector('#bossVisual');
     const bossImage = document.querySelector('#bossImage');
     const bossFallback = document.querySelector('#bossFallback');
+    const bossName = document.querySelector('#bossName');
+    const stageLabel = document.querySelector('#stageLabel');
     const battleMessage = document.querySelector('#battleMessage');
     const hpValue = document.querySelector('#hpValue');
     const hpFill = document.querySelector('#hpFill');
+    const customCss = document.querySelector('#custom-css');
     const number = new Intl.NumberFormat('ko-KR');
+    const defaultFont = 'Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif';
+    // Part name in the address → [the setting it follows, the body class that hides it].
+    const parts = {
+      boss: ['showBoss', 'no-boss'],
+      name: ['showName', 'no-name'],
+      stage: ['showStage', 'no-stage'],
+      message: ['showMessage', 'no-message'],
+      hplabel: ['showHpLabel', 'no-hp-label'],
+      hpnumbers: ['showHpNumbers', 'no-hp-numbers'],
+      hpbar: ['showHpBar', 'no-hp-bar']
+    };
     let lastBossEvent = null;
     let lastBossStage = null;
     let lastAppearanceKey = null;
     let hitTimer = null;
     let latestBoss = null;
+    let styleRevision = null;
+
+    // Only six or three hex digits ever become a color; anything else falls back.
+    function rgb(hex) {
+      let text = String(hex ?? '').trim().replace(/^#/, '');
+      if (/^[0-9a-f]{3}$/i.test(text)) text = text.replace(/./g, '$&$&');
+      if (!/^[0-9a-f]{6}$/i.test(text)) return null;
+      const value = parseInt(text, 16);
+      return [value >> 16, (value >> 8) & 255, value & 255];
+    }
+
+    function between(value, low, high, fallback) {
+      const parsed = value === null || value === '' ? NaN : Number(value);
+      return Number.isFinite(parsed) ? Math.min(high, Math.max(low, parsed)) : fallback;
+    }
+
+    function listed(name) {
+      return String(params.get(name) || '').toLowerCase().split(',').map(item => item.trim());
+    }
+
+    // The app's settings first, then anything this address overrides. A value in the address that
+    // is not a color or a number is ignored.
+    function applyStyle(style) {
+      const color = (name, saved, fallback) => rgb(params.get(name)) || rgb(saved) || fallback;
+      const amount = (name, saved, low, high, fallback) =>
+        between(params.get(name), low, high, between(saved, low, high, fallback));
+      const root = document.documentElement.style;
+      const accent = color('accent', style.accent, [0, 255, 163]);
+      const text = color('text', style.text, [255, 255, 255]);
+      const background = color('bg', style.background, [12, 15, 20]);
+      const opacity = amount('opacity', style.opacity, 0, 100, 0) / 100;
+      root.setProperty('--accent-rgb', accent.join(', '));
+      root.setProperty('--accent', `rgb(${accent.join(', ')})`);
+      // The dark end of the health bar's gradient.
+      root.setProperty('--accent-deep', `rgb(${accent.map(part => Math.round(part * .85)).join(', ')})`);
+      root.setProperty('--text-rgb', text.join(', '));
+      root.setProperty('--text', `rgb(${text.join(', ')})`);
+      root.setProperty('--bg-rgb', background.join(', '));
+      root.setProperty('--bg-opacity', String(opacity));
+      root.setProperty('--radius', `${amount('radius', style.radius, 0, 40, 18)}px`);
+      root.setProperty('--scale', String(amount('scale', style.scale, 50, 200, 100) / 100));
+      const font = String((params.get('font') ?? style.font) || '').replace(/[;{}<>"'\\\u0000-\u001f]/g, '').trim().slice(0, 80);
+      root.setProperty('--font', font ? `"${font}", ${defaultFont}` : defaultFont);
+
+      const body = document.body.classList;
+      const hide = listed('hide');
+      const show = listed('show');
+      for (const [part, [setting, hiddenClass]] of Object.entries(parts)) {
+        const visible = show.includes(part) ? true : hide.includes(part) ? false : style[setting] !== false;
+        body.toggle(hiddenClass, !visible);
+      }
+      body.toggle('shadow', style.shadow !== false);
+      body.toggle('no-hit-motion', style.hitAnimation === false);
+      body.toggle('clear', opacity === 0);
+
+      // The one place free text goes in: as the text of a style element, never as markup.
+      customCss.textContent = params.get('css') === '0' ? '' : String(style.css || '');
+    }
 
     function assetUrl(fileName) {
       return fileName ? `/assets/${encodeURIComponent(fileName)}` : '';
@@ -251,6 +388,8 @@
 
     function renderBoss(boss) {
       latestBoss = boss;
+      bossName.textContent = boss.name || '';
+      stageLabel.textContent = `STAGE ${number.format(boss.stageNumber || 1)}`;
       hpValue.textContent = `${number.format(boss.currentHealth)} / ${number.format(boss.maxHealth)}`;
       hpFill.style.width = `${Math.max(0, Math.min(100, boss.healthRatio * 100))}%`;
       hpFill.classList.toggle('low', boss.healthRatio <= .25);
@@ -285,7 +424,19 @@
     async function update() {
       try {
         const response = await fetch('/api/state', { cache: 'no-store' });
-        if (response.ok) render(await response.json());
+        if (response.ok) {
+          const state = await response.json();
+          // The look changed in the app (or the app restarted): fetch it again, no reload needed.
+          if (state.styleRevision !== styleRevision) {
+            const styleResponse = await fetch('/api/style', { cache: 'no-store' });
+            if (styleResponse.ok) {
+              const style = await styleResponse.json();
+              applyStyle(style);
+              styleRevision = style.revision ?? state.styleRevision;
+            }
+          }
+          render(state);
+        }
       } catch (_) {}
       setTimeout(update, 500);
     }

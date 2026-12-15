@@ -87,10 +87,10 @@ public sealed class OfficialApiConfig
     /// <summary>Why the official option cannot be chosen yet, or null when it can.</summary>
     public string? NotReadyReason(StreamPlatform platform) => platform switch
     {
-        StreamPlatform.YouTube => "유튜브는 비공식 연결만 지원합니다.",
-        StreamPlatform.Soop => "SOOP 공식 연결은 SOOP의 사용 심사가 끝난 뒤 제공됩니다.",
+        StreamPlatform.YouTube => "유튜브는 비공식 연결만 돼요.",
+        StreamPlatform.Soop => "SOOP 공식 연결은 SOOP 심사가 끝나면 열려요.",
         _ when IsReady(platform) => null,
-        _ => "공식 연결은 준비 중입니다. 다음 업데이트에서 열립니다."
+        _ => "공식 연결은 준비 중이에요. 열리면 업데이트로 알려 드릴게요."
     };
 }
 

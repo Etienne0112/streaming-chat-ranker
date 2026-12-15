@@ -54,7 +54,7 @@ public partial class App : Application
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             MessageBox.Show(
-                "앱을 시작할 수 없습니다.\n\n" + exception.Message,
+                "앱을 켜지 못했어요.\n\n" + exception.Message,
                 "Streaming Chat Ranker",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
@@ -124,7 +124,7 @@ public partial class App : Application
         }
 
         MessageBox.Show(
-            "작업 중 문제가 생겼습니다. 채팅 집계는 계속됩니다.\n\n" + e.Exception.Message,
+            "문제가 생겼어요. 채팅 집계는 계속 돌아갑니다.\n\n" + e.Exception.Message,
             "Streaming Chat Ranker",
             MessageBoxButton.OK,
             MessageBoxImage.Warning);

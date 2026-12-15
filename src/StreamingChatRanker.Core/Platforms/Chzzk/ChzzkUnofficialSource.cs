@@ -50,7 +50,7 @@ public sealed class ChzzkUnofficialSource : ChatSourceBase
     {
         if (ChannelName is null)
         {
-            RaiseStatus(ConnectionState.Connecting, "채널 확인 중", "치지직 채널 정보를 불러오고 있습니다.");
+            RaiseStatus(ConnectionState.Connecting, "채널 확인 중", "치지직 채널 정보를 불러오는 중이에요.");
             try
             {
                 ChannelName = await GetChannelNameAsync(channelId, cancellationToken).ConfigureAwait(false);
@@ -73,11 +73,11 @@ public sealed class ChzzkUnofficialSource : ChatSourceBase
             RaiseStatus(
                 ConnectionState.WaitingForLive,
                 "방송 대기 중",
-                "방송이 시작되면 자동으로 채팅에 연결합니다.");
+                "방송이 시작되면 알아서 채팅에 붙어요.");
             await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
         }
 
-        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "실시간 채팅 서버에 연결하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "채팅 서버에 연결하는 중이에요.");
         var accessToken = await GetAccessTokenAsync(chatChannelId, cancellationToken).ConfigureAwait(false);
         await ListenAsync(chatChannelId, accessToken, cancellationToken).ConfigureAwait(false);
     }
@@ -168,7 +168,7 @@ public sealed class ChzzkUnofficialSource : ChatSourceBase
 
             if (parsed.IsConnected)
             {
-                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
             }
 
             foreach (var chat in parsed.Chats)
@@ -261,7 +261,7 @@ public sealed class ChzzkUnofficialSource : ChatSourceBase
             token.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(token.GetString()))
         {
-            throw new InvalidOperationException("치지직 채팅 접속 토큰을 받지 못했습니다.");
+            throw new InvalidOperationException("치지직 채팅 접속 토큰을 받지 못했어요.");
         }
 
         return token.GetString()!;

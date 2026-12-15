@@ -37,13 +37,13 @@ public partial class TwitchLoginWindow : Window
             CodeText.Text = code.UserCode;
             _verificationUrl = code.VerificationUri;
             OpenButton.IsEnabled = true;
-            StatusText.Text = "브라우저에서 허용을 누르면 자동으로 넘어갑니다.";
+            StatusText.Text = "브라우저에서 허용을 누르면 알아서 넘어가요.";
             OpenVerificationPage();
 
             var token = await auth.WaitForApprovalAsync(code, _cancellation.Token);
             if (token is null)
             {
-                StatusText.Text = "코드가 만료되었거나 거절되었습니다. 창을 닫고 다시 시도해 주세요.";
+                StatusText.Text = "코드 시간이 지났거나 거절됐어요. 창을 닫고 다시 해 주세요.";
                 return;
             }
 
@@ -57,7 +57,7 @@ public partial class TwitchLoginWindow : Window
         catch (Exception exception) when (exception is HttpRequestException or LoginRequiredException or
                                               System.Text.Json.JsonException or InvalidOperationException)
         {
-            StatusText.Text = "트위치에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+            StatusText.Text = "트위치에 연결하지 못했어요. 조금 있다가 다시 해 주세요.";
         }
     }
 
@@ -79,7 +79,7 @@ public partial class TwitchLoginWindow : Window
         }
         catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
         {
-            StatusText.Text = "브라우저를 열지 못했습니다. twitch.tv/activate 에서 위 코드를 입력해 주세요.";
+            StatusText.Text = "브라우저를 열지 못했어요. twitch.tv/activate 에 들어가 위 코드를 넣어 주세요.";
         }
     }
 }

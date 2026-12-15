@@ -132,11 +132,11 @@ public sealed class HubClient : IAsyncDisposable
         {
             try
             {
-                SetState(HubClientState.Connecting, "Streaming Chat Ranker를 찾는 중입니다.");
+                SetState(HubClientState.Connecting, "Streaming Chat Ranker를 찾는 중이에요.");
                 using var socket = await ConnectAsync(cancellationToken).ConfigureAwait(false);
                 if (socket is null)
                 {
-                    SetState(HubClientState.Disconnected, "Streaming Chat Ranker가 실행 중이 아닙니다.");
+                    SetState(HubClientState.Disconnected, "Streaming Chat Ranker가 꺼져 있어요.");
                     await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
@@ -162,7 +162,7 @@ public sealed class HubClient : IAsyncDisposable
                         new Dictionary<string, object?> { ["events"] = _options.Events },
                         TimeSpan.FromSeconds(15),
                         cancellationToken).ConfigureAwait(false);
-                    SetState(HubClientState.Connected, "연결되었습니다.");
+                    SetState(HubClientState.Connected, "연결됐어요.");
                     await receiveTask.ConfigureAwait(false);
                 }
                 finally
@@ -177,7 +177,7 @@ public sealed class HubClient : IAsyncDisposable
                     _pending.Clear();
                 }
 
-                SetState(HubClientState.Disconnected, "연결이 끊어졌습니다. 다시 연결합니다.");
+                SetState(HubClientState.Disconnected, "연결이 끊겼어요. 다시 붙는 중이에요.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -190,7 +190,7 @@ public sealed class HubClient : IAsyncDisposable
             catch (Exception)
             {
                 // Whatever went wrong, keep trying: the app this client lives in should not have to restart.
-                SetState(HubClientState.Disconnected, "연결이 끊어졌습니다. 다시 연결합니다.");
+                SetState(HubClientState.Disconnected, "연결이 끊겼어요. 다시 붙는 중이에요.");
             }
 
             try

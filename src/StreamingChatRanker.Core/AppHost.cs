@@ -32,6 +32,9 @@ public sealed class AppHost : IAsyncDisposable
     private string? _pendingChzzkState;
     private TaskCompletionSource<long> _rankingSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // Starts at the clock so an overlay left open in OBS notices a restart of this app as a change too.
+    private long _styleRevision = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
     public AppHost(string dataDirectory, ISecretProtector protector, string version, string? legacyDirectory = null)
     {
         DataDirectory = Path.GetFullPath(dataDirectory);
@@ -64,6 +67,7 @@ public sealed class AppHost : IAsyncDisposable
             signal.TrySetResult(revision);
         };
         Platforms.StatusChanged += (_, _) => Hub.PublishStatus();
+        Store.SettingsChanged += (_, _) => Interlocked.Increment(ref _styleRevision);
         MapRoutes();
     }
 
@@ -129,6 +133,7 @@ public sealed class AppHost : IAsyncDisposable
         Server.MapGet("/overlay/boss", _ => LocalResponse.Redirect($"http://127.0.0.1:{BossBattlePort}/overlay"));
         Server.MapGet("/health", _ => LocalResponse.Text("ok"));
         Server.MapGet("/api/ranking", request => LocalResponse.Json(RankingResponse(request)));
+        Server.MapGet("/api/overlay/style", _ => LocalResponse.Json(OverlayStyleResponse()));
         Server.MapGet("/api/state", _ => LocalResponse.Json(new
         {
             status = Hub.StatusPayload(),
@@ -162,6 +167,7 @@ public sealed class AppHost : IAsyncDisposable
             participantCount = snapshot.ParticipantCount,
             revision = snapshot.Revision,
             showPlatformIcons = settings.OverlayShowPlatformIcons,
+            styleRevision = Interlocked.Read(ref _styleRevision),
             rankings = snapshot.Rankings.Select(row => new
             {
                 rank = row.Rank,
@@ -170,6 +176,36 @@ public sealed class AppHost : IAsyncDisposable
                 nickname = row.Nickname,
                 count = row.Count
             })
+        };
+    }
+
+    /// <summary>The look of the ranking overlay. The page asks again when styleRevision changes.</summary>
+    private object OverlayStyleResponse()
+    {
+        var settings = Store.GetSettings();
+        var style = settings.OverlayStyle;
+        return new
+        {
+            revision = Interlocked.Read(ref _styleRevision),
+            showPlatformIcons = settings.OverlayShowPlatformIcons,
+            title = style.Title,
+            showHeader = style.ShowHeader,
+            showTotal = style.ShowTotal,
+            showRank = style.ShowRank,
+            showCount = style.ShowCount,
+            showBar = style.ShowBar,
+            showFooter = style.ShowFooter,
+            accent = style.AccentColor,
+            text = style.TextColor,
+            background = style.BackgroundColor,
+            opacity = style.BackgroundOpacity,
+            font = style.FontFamily,
+            scale = style.Scale,
+            width = style.Width,
+            radius = style.CornerRadius,
+            shadow = style.TextShadow,
+            animate = style.Animate,
+            css = style.CustomCss
         };
     }
 
@@ -211,7 +247,7 @@ public sealed class AppHost : IAsyncDisposable
         string? error = null;
         if (code.Length == 0 || expected is null || !string.Equals(state, expected, StringComparison.Ordinal))
         {
-            error = "로그인 요청이 만료되었거나 올바르지 않습니다. 앱에서 다시 로그인해 주세요.";
+            error = "로그인 요청이 오래됐거나 맞지 않아요. 앱에서 다시 로그인해 주세요.";
         }
         else
         {
@@ -224,12 +260,12 @@ public sealed class AppHost : IAsyncDisposable
             }
             catch (Exception exception) when (exception is HttpRequestException or LoginRequiredException or TaskCanceledException)
             {
-                error = "치지직 로그인 정보를 받지 못했습니다. 잠시 후 다시 시도해 주세요.";
+                error = "치지직 로그인 정보를 받지 못했어요. 조금 있다가 다시 해 주세요.";
             }
         }
 
         ChzzkLoginCompleted?.Invoke(this, error);
-        var message = error ?? "로그인이 끝났습니다. 이 창을 닫고 Streaming Chat Ranker로 돌아가세요.";
+        var message = error ?? "로그인됐어요. 이 창은 닫고 Streaming Chat Ranker로 돌아가세요.";
         return LocalResponse.Html(
             "<!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><title>Streaming Chat Ranker</title>" +
             "<body style=\"font-family:'Malgun Gothic',sans-serif;background:#0e1116;color:#fff;display:grid;" +

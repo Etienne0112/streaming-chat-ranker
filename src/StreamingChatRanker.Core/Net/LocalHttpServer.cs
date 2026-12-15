@@ -154,7 +154,7 @@ public sealed class LocalHttpServer : IAsyncDisposable
             }
         }
 
-        throw new InvalidOperationException("이 컴퓨터에서 사용할 로컬 포트를 열 수 없습니다.");
+        throw new InvalidOperationException("쓸 수 있는 로컬 포트를 찾지 못했어요.");
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)

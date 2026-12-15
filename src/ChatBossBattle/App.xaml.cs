@@ -149,7 +149,7 @@ public partial class App : Application
         }
 
         MessageBox.Show(
-            "작업 중 문제가 생겼습니다. 보스전은 계속 진행됩니다.\n\n" + e.Exception.Message +
+            "문제가 생겼어요. 보스전은 계속 돌아갑니다.\n\n" + e.Exception.Message +
             "\n\n같은 문제가 반복되면 앱을 다시 실행해 주세요. 자세한 내용은 데이터 폴더의 error.log에 기록했습니다.",
             AppTitle,
             MessageBoxButton.OK,

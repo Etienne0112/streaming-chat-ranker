@@ -17,7 +17,7 @@ public partial class ApprovalWindow : Window
         WebsiteText.Text = "웹사이트: " + request.App.Website;
         WebsiteText.Visibility = request.App.Website.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         OriginText.Text = request.Origin.Length > 0
-            ? $"웹 페이지({request.Origin})에서 보낸 요청입니다. 직접 연 페이지가 아니라면 거절하세요."
+            ? $"웹 페이지({request.Origin})가 보낸 요청이에요. 내가 연 페이지가 아니면 거절하세요."
             : string.Empty;
         OriginText.Visibility = request.Origin.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
