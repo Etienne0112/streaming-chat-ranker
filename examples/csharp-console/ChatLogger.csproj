@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- In your own project, copy HubClient.cs next to your code instead of linking it. -->
+    <Compile Include="..\..\src\StreamingChatRanker.Core\Client\HubClient.cs" Link="HubClient.cs" />
+  </ItemGroup>
+</Project>

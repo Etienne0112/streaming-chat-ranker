@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ChatBossBattle</AssemblyName>
+    <RootNamespace>ChatBossBattle</RootNamespace>
+    <Product>Chat Boss Battle</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The WPF SDK leaves these out of its implicit usings; the shared files below rely on them. -->
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      This app does not reference Streaming Chat Ranker's library. It links the same two source
+      files any third-party program can copy: the hub client and the small local web server.
+    -->
+    <Compile Include="..\StreamingChatRanker.Core\Client\HubClient.cs" Link="Shared\HubClient.cs" />
+    <Compile Include="..\StreamingChatRanker.Core\Net\LocalHttpServer.cs" Link="Shared\LocalHttpServer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Overlay\overlay.html" LogicalName="ChatBossBattle.Overlay.overlay.html" />
+  </ItemGroup>
+</Project>
