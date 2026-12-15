@@ -96,7 +96,7 @@ public sealed partial class YouTubeLiveChatSource : ChatSourceBase
 
     protected override async Task ConnectOnceAsync(string target, CancellationToken cancellationToken)
     {
-        RaiseStatus(ConnectionState.Connecting, "방송 확인 중", "유튜브 라이브를 찾고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "방송 확인 중", "유튜브 라이브를 찾는 중이에요.");
 
         string videoId;
         if (target.StartsWith("video:", StringComparison.Ordinal))
@@ -118,7 +118,7 @@ public sealed partial class YouTubeLiveChatSource : ChatSourceBase
                 RaiseStatus(
                     ConnectionState.WaitingForLive,
                     "방송 대기 중",
-                    "라이브가 시작되면 자동으로 채팅에 연결합니다.");
+                    "라이브가 시작되면 알아서 채팅에 붙어요.");
                 await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
             }
         }
@@ -129,7 +129,7 @@ public sealed partial class YouTubeLiveChatSource : ChatSourceBase
             RaiseStatus(
                 ConnectionState.WaitingForLive,
                 "방송 대기 중",
-                "이 영상은 지금 라이브 채팅이 열려 있지 않습니다. 잠시 후 다시 확인합니다.");
+                "이 영상은 지금 라이브 채팅이 닫혀 있어요. 조금 있다가 다시 볼게요.");
             await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
             return;
         }
@@ -162,7 +162,7 @@ public sealed partial class YouTubeLiveChatSource : ChatSourceBase
             if (!announced)
             {
                 announced = true;
-                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
             }
 
             foreach (var chat in page.Chats)

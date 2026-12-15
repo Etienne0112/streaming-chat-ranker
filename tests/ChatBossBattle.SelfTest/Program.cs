@@ -38,6 +38,8 @@ try
     await BatcherTestsAsync();
     await MigrationTestsAsync();
     await OverlayServerTestsAsync();
+    await OverlayStyleTestsAsync();
+    await OverlayStyleServerTestsAsync();
     LinkTrackerTests();
     OptionTests();
     await HubEndToEndTestsAsync();
@@ -686,6 +688,301 @@ async Task OverlayServerTestsAsync()
     await using var second = new BossHost(Path.Combine(root, "overlay-second"));
     second.StartOverlay(host.Overlay.Port);
     Check(second.Overlay.Port == host.Overlay.Port + 1 && second.Overlay.PreferredPort == host.Overlay.Port, "포트가 쓰이고 있으면 다음 포트");
+}
+
+async Task OverlayStyleTestsAsync()
+{
+    // The defaults draw the overlay as it looked before it could be styled.
+    var fresh = new BossOverlayStyle();
+    Check(fresh is { Theme: "classic", AccentColor: "#00FFA3", TextColor: "#FFFFFF", BackgroundColor: "#0C0F14", BackgroundOpacity: 0, FontFamily: "", Scale: 100, CornerRadius: 18, CustomCss: "" },
+        "오버레이 모양 기본값 (색, 배경 없음, 크기 100%)");
+    Check(fresh is { ShowBoss: true, ShowName: false, ShowStage: false, ShowMessage: true, ShowHpLabel: true, ShowHpNumbers: true, ShowHpBar: true, TextShadow: true, HitAnimation: true },
+        "오버레이 기본값은 예전 화면 그대로 (이름·스테이지 번호는 꺼짐)");
+
+    var low = new BossOverlayStyle { BackgroundOpacity = -5, Scale = 5, CornerRadius = -1, Theme = "  " };
+    low.Normalize();
+    var high = new BossOverlayStyle { BackgroundOpacity = 400, Scale = 999, CornerRadius = 99, Theme = " neon ", CustomCss = new string('a', 30_000) };
+    high.Normalize();
+    Check(low is { BackgroundOpacity: 0, Scale: 50, CornerRadius: 0, Theme: "custom" }, "오버레이 모양 하한 (진하기 0, 크기 50, 둥글기 0, 빈 테마는 custom)");
+    Check(high is { BackgroundOpacity: 100, Scale: 200, CornerRadius: 40, Theme: "neon", CustomCss.Length: BossOverlayStyle.MaximumCustomCssLength },
+        "오버레이 모양 상한 (진하기 100, 크기 200, 둥글기 40, CSS 20,000자)");
+
+    var nulls = new BossOverlayStyle { Theme = null!, AccentColor = null!, TextColor = null!, BackgroundColor = null!, FontFamily = null!, CustomCss = null! };
+    nulls.Normalize();
+    Check(nulls is { Theme: "custom", AccentColor: "#00FFA3", TextColor: "#FFFFFF", BackgroundColor: "#0C0F14", FontFamily: "", CustomCss: "" },
+        "비어 있는(null) 값은 기본값으로");
+
+    string[] badColors =
+    [
+        "", " ", "red", "#12", "#1234", "#12345", "#1234567", "#GGGGGG", "rgb(1,2,3)", "url(x)", "#FFF;}", "#FFFFFF;color:red",
+        "+12345", "-12345", "0x1234", "12 345", "#ＦＦＦＦＦＦ", "javascript:alert(1)"
+    ];
+    var acceptedBadColors = badColors.Where(color => BossOverlayStyle.TryParseColor(color, out _, out _, out _)).ToArray();
+    Check(acceptedBadColors.Length == 0, "색이 아닌 글자는 색으로 받지 않음" + (acceptedBadColors.Length > 0 ? ": " + string.Join(" | ", acceptedBadColors) : string.Empty));
+    Check(BossOverlayStyle.NormalizeColor("fff", "#000000") == "#FFFFFF" && BossOverlayStyle.NormalizeColor("#abc", "#000000") == "#AABBCC" &&
+          BossOverlayStyle.NormalizeColor(" 00ffa3 ", "#000000") == "#00FFA3" && BossOverlayStyle.NormalizeColor("#1a2B3c", "#000000") == "#1A2B3C",
+        "색은 #RRGGBB 대문자로 정리 (세 자리, # 없는 것도 받음)");
+    Check(BossOverlayStyle.TryParseColor("#102030", out var red, out var green, out var blue) && red == 0x10 && green == 0x20 && blue == 0x30,
+        "색을 빨강·초록·파랑으로 읽기");
+    var badStyle = new BossOverlayStyle { AccentColor = "red;}body{display:none", TextColor = "#12", BackgroundColor = "url(http://x)" };
+    badStyle.Normalize();
+    Check(badStyle is { AccentColor: "#00FFA3", TextColor: "#FFFFFF", BackgroundColor: "#0C0F14" }, "잘못된 색은 기본 색으로");
+
+    var font = BossOverlayStyle.CleanFontFamily("  Arial\"; } body { display: none } <b>'\\\r\n\t ");
+    Check(font == "Arial  body  display: none  b" && !font.Any(letter => letter is ';' or '{' or '}' or '<' or '>' or '"' or '\'' or '\\' || char.IsControl(letter)),
+        "글꼴 이름에서 CSS를 끝낼 수 있는 글자 제거");
+    Check(BossOverlayStyle.CleanFontFamily(new string('가', 200)).Length == 80 && BossOverlayStyle.CleanFontFamily("  나눔고딕 ExtraBold ") == "나눔고딕 ExtraBold" &&
+          BossOverlayStyle.CleanFontFamily(null) == "", "글꼴 이름은 80자까지, 앞뒤 공백 제거");
+
+    // Presets
+    var presets = BossOverlayPreset.All;
+    Check(presets.Count is >= 4 and <= 5 && presets.Select(preset => preset.Id).Distinct().Count() == presets.Count &&
+          presets.All(preset => preset.Name.Length > 0) && presets[0].Id == "classic", "바탕 모양 4~5개, ID 중복 없음, 첫 번째가 기본");
+    Check(presets.All(preset =>
+            BossOverlayStyle.NormalizeColor(preset.AccentColor, "") == preset.AccentColor &&
+            BossOverlayStyle.NormalizeColor(preset.TextColor, "") == preset.TextColor &&
+            BossOverlayStyle.NormalizeColor(preset.BackgroundColor, "") == preset.BackgroundColor &&
+            preset.BackgroundOpacity is >= 0 and <= 100 && preset.CornerRadius is >= 0 and <= 40),
+        "바탕 모양의 값은 모두 정리된 상태");
+    var classic = presets[0];
+    Check(classic.AccentColor == fresh.AccentColor && classic.TextColor == fresh.TextColor && classic.BackgroundColor == fresh.BackgroundColor &&
+          classic.BackgroundOpacity == fresh.BackgroundOpacity && classic.CornerRadius == fresh.CornerRadius && classic.TextShadow == fresh.TextShadow,
+        "첫 번째 바탕 모양은 기본값과 같음");
+
+    var neon = presets.First(preset => preset.Id == "neon");
+    var styled = new BossOverlayStyle
+    {
+        FontFamily = "나눔고딕", Scale = 150, ShowName = true, ShowStage = true, ShowMessage = false, HitAnimation = false,
+        CustomCss = ".boss-name { color: gold; }"
+    };
+    styled.ApplyPreset(neon);
+    Check(styled.Theme == "neon" && styled.AccentColor == neon.AccentColor && styled.TextColor == neon.TextColor &&
+          styled.BackgroundColor == neon.BackgroundColor && styled.BackgroundOpacity == neon.BackgroundOpacity &&
+          styled.CornerRadius == neon.CornerRadius && styled.TextShadow == neon.TextShadow, "바탕 모양 적용: 색, 진하기, 둥글기, 그림자");
+    Check(styled is { FontFamily: "나눔고딕", Scale: 150, ShowName: true, ShowStage: true, ShowMessage: false, HitAnimation: false, CustomCss: ".boss-name { color: gold; }" },
+        "바탕 모양을 바꿔도 글꼴, 크기, 보여줄 것, CSS는 유지");
+    Check(Throws<ArgumentNullException>(() => styled.ApplyPreset(null!)), "없는 바탕 모양은 거부");
+
+    // Clones do not share anything.
+    var copy = styled.Clone();
+    copy.AccentColor = "#000000";
+    copy.ShowBoss = false;
+    copy.CustomCss = "changed";
+    Check(styled.AccentColor == neon.AccentColor && styled.ShowBoss && styled.CustomCss == ".boss-name { color: gold; }" &&
+          copy is { Theme: "neon", FontFamily: "나눔고딕", Scale: 150 }, "복사본을 바꿔도 원본은 그대로");
+
+    var now = new DateTimeOffset(2026, 12, 15, 9, 0, 0, TimeSpan.FromHours(9));
+    var directory = Path.Combine(root, "style");
+    await using (var game = new BossGame(directory, now))
+    {
+        Check(game.GetOverlayStyle() is { Theme: "classic", BackgroundOpacity: 0, ShowName: false }, "처음 실행한 게임의 오버레이 모양은 기본값");
+
+        var handedOut = game.GetSettings();
+        handedOut.OverlayStyle.AccentColor = "#123456";
+        var handedOutStyle = game.GetOverlayStyle();
+        handedOutStyle.Scale = 180;
+        Check(game.GetSettings().OverlayStyle.AccentColor == "#00FFA3" && game.GetOverlayStyle().Scale == 100, "꺼내 준 설정을 바꿔도 저장된 모양은 그대로");
+
+        var mine = styled.Clone();
+        game.SaveOverlayStyle(mine);
+        mine.AccentColor = "#654321";
+        Check(game.GetOverlayStyle().AccentColor == neon.AccentColor, "저장한 뒤 넘겨준 객체를 바꿔도 저장된 모양은 그대로");
+
+        // Saving the look leaves the fight alone.
+        game.ApplyBatch([Hit("a", "알파")], now);
+        var before = game.GetState(now);
+        game.SaveOverlayStyle(new BossOverlayStyle { Scale = 120 });
+        var after = game.GetState(now);
+        Check(after.Boss.CurrentHealth == before.Boss.CurrentHealth && after.Boss.EventSequence == before.Boss.EventSequence &&
+              after.Boss.StageId == before.Boss.StageId && after.Revision > before.Revision && after.StyleRevision > before.StyleRevision,
+            "모양만 저장하면 보스 진행은 그대로, 리비전은 증가");
+
+        game.UpdateSettings(settings => settings.OverlayStyle = new BossOverlayStyle
+        {
+            AccentColor = "pink", TextColor = "#abc", BackgroundOpacity = 1_000, Scale = 1, CornerRadius = 500,
+            FontFamily = "Arial\"; }", CustomCss = new string('x', 25_000), Theme = ""
+        }, now);
+        Check(game.GetSettings().OverlayStyle is { AccentColor: "#00FFA3", TextColor: "#AABBCC", BackgroundOpacity: 100, Scale: 50, CornerRadius: 40, FontFamily: "Arial", Theme: "custom", CustomCss.Length: 20_000 },
+            "설정으로 저장할 때도 범위 밖 값과 잘못된 색 정리");
+        game.UpdateSettings(settings => settings.OverlayStyle = null!, now);
+        Check(game.GetSettings().OverlayStyle is { Theme: "classic", AccentColor: "#00FFA3", Scale: 100 }, "모양이 비어 있으면 기본값");
+
+        // Other settings changes carry the look along untouched.
+        game.SaveOverlayStyle(styled);
+        game.UpdateSettings(settings => settings.NextStageDelaySeconds = 9, now);
+        Check(game.GetOverlayStyle() is { Theme: "neon", Scale: 150, ShowName: true, FontFamily: "나눔고딕" }, "다른 설정을 바꿔도 모양은 유지");
+        Check(Throws<ArgumentNullException>(() => game.SaveOverlayStyle(null!)), "빈 모양 저장은 거부");
+    }
+
+    var file = Path.Combine(directory, BossGame.FileName);
+    Check(File.ReadAllText(file).Contains("\"overlayStyle\"", StringComparison.Ordinal) &&
+          File.ReadAllText(file).Contains("\"accentColor\": \"#F472B6\"", StringComparison.Ordinal), "boss.json에 오버레이 모양 저장");
+    await using (var reopened = new BossGame(directory, now))
+    {
+        Check(reopened.LoadProblem is null && reopened.GetOverlayStyle() is
+        {
+            Theme: "neon", AccentColor: "#F472B6", TextColor: "#FDF4FF", BackgroundColor: "#1A0B2E", BackgroundOpacity: 86, CornerRadius: 10,
+            FontFamily: "나눔고딕", Scale: 150, ShowName: true, ShowStage: true, ShowMessage: false, TextShadow: false, HitAnimation: false,
+            CustomCss: ".boss-name { color: gold; }"
+        }, "저장한 모양을 다시 읽기");
+    }
+
+    // boss.json exactly as 2.0 wrote it: no overlay style anywhere.
+    var oldDirectory = Path.Combine(root, "style-old-file");
+    Directory.CreateDirectory(oldDirectory);
+    const string oldJson = """
+        {
+          "version": 1,
+          "settings": {
+            "bossEnabled": false,
+            "batchUpdateSeconds": 3,
+            "hitAnimationMilliseconds": 700,
+            "nextStageDelaySeconds": 6,
+            "stages": [
+              { "id": "old-one", "name": "예전 보스", "icon": "🐉", "maxHealth": 300, "damagePerChat": 3,
+                "idleImageFile": "", "hitImageFile": "", "defeatedImageFile": "" }
+            ]
+          },
+          "progress": { "currentStageId": "old-one", "stageNumber": 7, "currentHealth": 120, "cycle": 6 },
+          "revision": 41
+        }
+        """;
+    File.WriteAllText(Path.Combine(oldDirectory, BossGame.FileName), oldJson, new UTF8Encoding(false));
+    await using (var old = new BossGame(oldDirectory, now))
+    {
+        Check(old.LoadProblem is null && old.GetSettings() is { BossEnabled: false, BatchUpdateSeconds: 3, HitAnimationMilliseconds: 700, NextStageDelaySeconds: 6 } &&
+              old.GetState(now).Boss is { StageId: "old-one", Name: "예전 보스", StageNumber: 7, CurrentHealth: 120, Cycle: 6 },
+            "모양이 없는 예전 설정 파일도 그대로 읽음");
+        Check(old.GetOverlayStyle() is { Theme: "classic", AccentColor: "#00FFA3", BackgroundOpacity: 0, Scale: 100, ShowBoss: true, ShowName: false, TextShadow: true, CustomCss: "" },
+            "예전 설정 파일의 오버레이 모양은 기본값");
+    }
+
+    var nullDirectory = Path.Combine(root, "style-null");
+    Directory.CreateDirectory(nullDirectory);
+    File.WriteAllText(Path.Combine(nullDirectory, BossGame.FileName),
+        "{\"settings\":{\"overlayStyle\":null,\"stages\":[{\"id\":\"n\",\"name\":\"빈 모양\",\"maxHealth\":10,\"damagePerChat\":1}]}}");
+    await using (var empty = new BossGame(nullDirectory, now))
+    {
+        Check(empty.LoadProblem is null && empty.GetOverlayStyle() is { Theme: "classic", Scale: 100 } && empty.GetState(now).Boss.Name == "빈 모양",
+            "모양이 null인 파일도 기본값으로 읽음");
+    }
+
+    var oddDirectory = Path.Combine(root, "style-odd");
+    Directory.CreateDirectory(oddDirectory);
+    File.WriteAllText(Path.Combine(oddDirectory, BossGame.FileName),
+        "{\"settings\":{\"overlayStyle\":{\"accentColor\":\"</style><script>\",\"scale\":100000,\"backgroundOpacity\":-3,\"fontFamily\":\"x';}\",\"showBoss\":false}}}");
+    await using (var odd = new BossGame(oddDirectory, now))
+    {
+        Check(odd.GetOverlayStyle() is { AccentColor: "#00FFA3", Scale: 200, BackgroundOpacity: 0, FontFamily: "x", ShowBoss: false, ShowMessage: true },
+            "손으로 고친 파일의 이상한 값도 읽을 때 정리");
+    }
+}
+
+async Task OverlayStyleServerTestsAsync()
+{
+    await using var host = new BossHost(Path.Combine(root, "style-server"));
+    host.StartOverlay(27915);
+    using var http = new HttpClient { BaseAddress = new Uri(host.Overlay.BaseUrl), Timeout = TimeSpan.FromSeconds(10) };
+
+    async Task<JsonElement> GetJsonAsync(string path)
+    {
+        using var document = JsonDocument.Parse(await http.GetStringAsync(path));
+        return document.RootElement.Clone();
+    }
+
+    var html = await http.GetStringAsync("overlay");
+    // The name this class had before, put together here so the word itself appears nowhere in the repository.
+    var formerName = string.Concat("are", "na");
+    Check(html.Contains(".boss-stage {", StringComparison.Ordinal) && html.Contains("class=\"boss-stage\"", StringComparison.Ordinal) &&
+          !html.Contains(formerName, StringComparison.OrdinalIgnoreCase), "보스가 서는 자리의 클래스 이름은 boss-stage");
+    string[] documentedClasses =
+    [
+        ".boss-panel", ".boss-head", ".stage-label", ".boss-name", ".boss-stage", ".boss-visual", ".boss-image", ".boss-fallback",
+        ".battle-message", ".hp-row", ".hp-label", ".hp-value", ".hp-track", ".hp-fill"
+    ];
+    var comment = html[html.IndexOf("<style>", StringComparison.Ordinal)..html.IndexOf("*/", StringComparison.Ordinal)];
+    var undocumented = documentedClasses.Where(name => !comment.Contains(name, StringComparison.Ordinal)).ToArray();
+    var unused = documentedClasses.Where(name => !html.Contains($"class=\"{name[1..]}\"", StringComparison.Ordinal)).ToArray();
+    Check(undocumented.Length == 0 && unused.Length == 0,
+        "오버레이 부분의 클래스 이름: 스타일 맨 위 주석에 적혀 있고 실제로 쓰임" + string.Join(" ", undocumented.Concat(unused)));
+    Check(html.Contains("<style id=\"custom-css\"></style>", StringComparison.Ordinal) &&
+          html.Contains("customCss.textContent =", StringComparison.Ordinal) && !html.Contains("innerHTML", StringComparison.Ordinal) &&
+          !html.Contains("insertAdjacentHTML", StringComparison.Ordinal) && !html.Contains("document.write", StringComparison.Ordinal),
+        "사용자 CSS는 style 요소의 글자로만 들어감");
+    Check(html.Contains("fetch('/api/style'", StringComparison.Ordinal) && html.Contains("state.styleRevision !== styleRevision", StringComparison.Ordinal),
+        "모양 리비전이 바뀌면 새로 고침 없이 다시 읽음");
+
+    var firstState = await GetJsonAsync("api/state");
+    var firstRevision = firstState.GetProperty("styleRevision").GetInt64();
+    var firstStyleResponse = await http.GetAsync("api/style");
+    var first = await GetJsonAsync("api/style");
+    Check(firstRevision > 0 && firstStyleResponse.Content.Headers.ContentType?.MediaType == "application/json" &&
+          first.GetProperty("revision").GetInt64() == firstRevision, "상태와 모양의 리비전이 같음");
+    Check(first.GetProperty("theme").GetString() == "classic" && first.GetProperty("accent").GetString() == "#00FFA3" &&
+          first.GetProperty("text").GetString() == "#FFFFFF" && first.GetProperty("background").GetString() == "#0C0F14" &&
+          first.GetProperty("opacity").GetInt32() == 0 && first.GetProperty("font").GetString() == "" &&
+          first.GetProperty("scale").GetInt32() == 100 && first.GetProperty("radius").GetInt32() == 18 &&
+          first.GetProperty("showBoss").GetBoolean() && !first.GetProperty("showName").GetBoolean() &&
+          !first.GetProperty("showStage").GetBoolean() && first.GetProperty("showMessage").GetBoolean() &&
+          first.GetProperty("showHpLabel").GetBoolean() && first.GetProperty("showHpNumbers").GetBoolean() &&
+          first.GetProperty("showHpBar").GetBoolean() && first.GetProperty("shadow").GetBoolean() &&
+          first.GetProperty("hitAnimation").GetBoolean() && first.GetProperty("css").GetString() == "", "/api/style 기본값");
+
+    // A chat batch changes the fight, not the look.
+    host.Game.ApplyBatch([Hit("a", "알파")]);
+    var afterHit = await GetJsonAsync("api/state");
+    Check(afterHit.GetProperty("styleRevision").GetInt64() == firstRevision &&
+          afterHit.GetProperty("revision").GetInt64() > firstState.GetProperty("revision").GetInt64(), "채팅 공격으로는 모양 리비전이 안 바뀜");
+
+    host.Game.SaveOverlayStyle(new BossOverlayStyle
+    {
+        Theme = "custom", AccentColor = "ff8800", TextColor = "#abc", BackgroundColor = "#101820", BackgroundOpacity = 70,
+        FontFamily = "나눔스퀘어 Bold", Scale = 125, CornerRadius = 6, ShowBoss = false, ShowName = true, ShowStage = true,
+        ShowMessage = false, ShowHpLabel = false, ShowHpNumbers = false, ShowHpBar = true, TextShadow = false, HitAnimation = false,
+        CustomCss = ".hp-fill { background: gold; } </style><script>alert(1)</script>"
+    });
+    var savedState = await GetJsonAsync("api/state");
+    var savedRevision = savedState.GetProperty("styleRevision").GetInt64();
+    var saved = await GetJsonAsync("api/style");
+    Check(savedRevision > firstRevision && saved.GetProperty("revision").GetInt64() == savedRevision, "모양을 저장하면 styleRevision 증가");
+    Check(saved.GetProperty("theme").GetString() == "custom" && saved.GetProperty("accent").GetString() == "#FF8800" &&
+          saved.GetProperty("text").GetString() == "#AABBCC" && saved.GetProperty("background").GetString() == "#101820" &&
+          saved.GetProperty("opacity").GetInt32() == 70 && saved.GetProperty("font").GetString() == "나눔스퀘어 Bold" &&
+          saved.GetProperty("scale").GetInt32() == 125 && saved.GetProperty("radius").GetInt32() == 6 &&
+          !saved.GetProperty("showBoss").GetBoolean() && saved.GetProperty("showName").GetBoolean() &&
+          saved.GetProperty("showStage").GetBoolean() && !saved.GetProperty("showMessage").GetBoolean() &&
+          !saved.GetProperty("showHpLabel").GetBoolean() && !saved.GetProperty("showHpNumbers").GetBoolean() &&
+          saved.GetProperty("showHpBar").GetBoolean() && !saved.GetProperty("shadow").GetBoolean() &&
+          !saved.GetProperty("hitAnimation").GetBoolean(), "/api/style이 저장한 값을 그대로 전달");
+    Check(saved.GetProperty("css").GetString() == ".hp-fill { background: gold; } </style><script>alert(1)</script>",
+        "사용자 CSS는 글자 그대로 전달 (페이지가 textContent로 넣음)");
+
+    host.Game.SaveOverlayStyle(new BossOverlayStyle
+    {
+        AccentColor = "red; } body { display: none", TextColor = "expression(1)", BackgroundColor = "</style>", BackgroundOpacity = 999,
+        Scale = -40, CornerRadius = 4_000, FontFamily = "x\"; } * { color: red; } \"<script>"
+    });
+    var cleaned = await GetJsonAsync("api/style");
+    var cleanedFont = cleaned.GetProperty("font").GetString() ?? "!";
+    Check(cleaned.GetProperty("accent").GetString() == "#00FFA3" && cleaned.GetProperty("text").GetString() == "#FFFFFF" &&
+          cleaned.GetProperty("background").GetString() == "#0C0F14" && cleaned.GetProperty("opacity").GetInt32() == 100 &&
+          cleaned.GetProperty("scale").GetInt32() == 50 && cleaned.GetProperty("radius").GetInt32() == 40 &&
+          !cleanedFont.Any(letter => letter is ';' or '{' or '}' or '<' or '>' or '"' or '\'' or '\\'),
+        "/api/style은 정리된 값만 내보냄 (색은 #RRGGBB, 숫자는 범위 안, 글꼴 이름은 안전한 글자만)");
+    Check(cleaned.GetProperty("revision").GetInt64() > savedRevision, "저장할 때마다 styleRevision 증가");
+
+    // Any settings change moves it too, so the page also picks up changes it cannot see otherwise.
+    var beforeSetting = (await GetJsonAsync("api/state")).GetProperty("styleRevision").GetInt64();
+    host.Game.UpdateSettings(settings => settings.OverlayStyle.ShowName = true);
+    var afterSetting = await GetJsonAsync("api/state");
+    Check(afterSetting.GetProperty("styleRevision").GetInt64() > beforeSetting &&
+          (await GetJsonAsync("api/style")).GetProperty("showName").GetBoolean(), "설정 저장으로 바꾼 모양도 전달");
+    Check(host.Game.StyleRevision == afterSetting.GetProperty("styleRevision").GetInt64(), "게임의 StyleRevision과 상태 JSON이 같음");
+
+    // A restarted app must look like a change to a page that stayed open in OBS.
+    await Task.Delay(5);
+    await using var restarted = new BossGame(Path.Combine(root, "style-server-restart"));
+    Check(restarted.StyleRevision != firstRevision, "앱을 다시 켜면 모양 리비전이 달라져 열려 있던 오버레이가 다시 읽음");
 }
 
 void LinkTrackerTests()

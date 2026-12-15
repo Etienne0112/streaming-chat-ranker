@@ -161,7 +161,7 @@ public sealed class UpdateService
             {
                 check.Close();
                 File.Delete(partial);
-                throw new InvalidOperationException("내려받은 파일이 릴리스와 다릅니다. 다시 시도해 주세요.");
+                throw new InvalidOperationException("받은 파일이 릴리스에 올라온 것과 달라요. 다시 해 주세요.");
             }
         }
 

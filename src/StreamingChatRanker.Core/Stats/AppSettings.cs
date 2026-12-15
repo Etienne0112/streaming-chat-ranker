@@ -37,6 +37,10 @@ public sealed class AppSettings
     public string OverlayPeriod { get; set; } = "today";
     public int OverlayTop { get; set; } = 5;
     public bool OverlayShowPlatformIcons { get; set; } = true;
+
+    /// <summary>Colors, font, size and the other looks of the ranking overlay.</summary>
+    public OverlayStyle OverlayStyle { get; set; } = new();
+
     public bool CheckUpdatesOnStart { get; set; } = true;
     public DateTimeOffset? ImportedFromV1At { get; set; }
 
@@ -71,6 +75,7 @@ public sealed class AppSettings
         OverlayPeriod = OverlayPeriod,
         OverlayTop = OverlayTop,
         OverlayShowPlatformIcons = OverlayShowPlatformIcons,
+        OverlayStyle = OverlayStyle.Clone(),
         CheckUpdatesOnStart = CheckUpdatesOnStart,
         ImportedFromV1At = ImportedFromV1At
     };
@@ -93,6 +98,8 @@ public sealed class AppSettings
         BatchUpdateSeconds = double.IsFinite(BatchUpdateSeconds) ? Math.Clamp(BatchUpdateSeconds, 1, 60) : 1;
         DayStartHour = Math.Clamp(DayStartHour, 0, 23);
         OverlayTop = Math.Clamp(OverlayTop, 1, 20);
+        OverlayStyle ??= new OverlayStyle();
+        OverlayStyle.Normalize();
         OverlayPeriod = RankingPeriods.TryParse(OverlayPeriod, out var period)
             ? RankingPeriods.Id(period)
             : "today";

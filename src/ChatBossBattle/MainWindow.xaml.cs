@@ -41,6 +41,7 @@ public partial class MainWindow : Window
         ShowOverlayAddress(overlayProblem);
         ShowBanners(overlayProblem);
         LoadSettingsIntoControls();
+        InitializeOverlayStyle();
         RebuildStageList(null);
         ShowLink(HubLinkStatus.Idle);
 
@@ -69,7 +70,13 @@ public partial class MainWindow : Window
 
         PageBattle.Visibility = Visible(NavBattle.IsChecked == true);
         PageStages.Visibility = Visible(NavStages.IsChecked == true);
+        PageOverlay.Visibility = Visible(NavOverlay.IsChecked == true);
         PageSettings.Visibility = Visible(NavSettings.IsChecked == true);
+        if (NavOverlay.IsChecked == true)
+        {
+            RenderPreview();
+        }
+
         if (NavSettings.IsChecked == true)
         {
             LoadSettingsIntoControls();
@@ -97,6 +104,8 @@ public partial class MainWindow : Window
             RebuildStageList(null);
         }
 
+        RefreshPreviewIfChanged(state);
+
         if (_linkDirty && !_sampleMode)
         {
             _linkDirty = false;
@@ -113,28 +122,28 @@ public partial class MainWindow : Window
             HubLinkStatus.Searching => (
                 BusyBrush,
                 "Streaming Chat Ranker를 찾는 중…",
-                "Streaming Chat Ranker를 아직 켜지 않았다면 먼저 실행해 주세요. 찾으면 자동으로 연결됩니다."),
+                "Streaming Chat Ranker를 아직 안 켰다면 먼저 켜 주세요. 찾으면 알아서 붙어요."),
             HubLinkStatus.NotRunning => (
                 BadBrush,
-                "Streaming Chat Ranker가 실행 중이 아닙니다",
-                "Streaming Chat Ranker를 실행해 주세요. 실행하면 몇 초 안에 자동으로 연결됩니다. 연결되기 전까지는 채팅이 보스에게 닿지 않습니다."),
+                "Streaming Chat Ranker가 꺼져 있어요",
+                "Streaming Chat Ranker를 켜 주세요. 켜면 몇 초 안에 알아서 붙어요. 그 전까지는 채팅이 보스에게 닿지 않습니다."),
             HubLinkStatus.WaitingForApproval => (
                 BusyBrush,
                 "Streaming Chat Ranker 창에서 허용을 눌러 주세요",
-                "처음 한 번만 허용하면 다음부터는 묻지 않고 연결됩니다. 2분 안에 누르지 않으면 요청이 취소됩니다."),
+                "처음 한 번만 허용하면 다음부터는 안 묻고 붙어요. 2분 안에 안 누르면 요청이 취소됩니다."),
             HubLinkStatus.Connected => (
                 GoodBrush,
                 "연결됨",
-                "Streaming Chat Ranker가 집계한 채팅이 보스를 공격합니다."),
+                "Streaming Chat Ranker가 센 채팅이 보스를 때리고 있어요."),
             HubLinkStatus.Lost => (
                 BadBrush,
                 "끊김",
-                "Streaming Chat Ranker와의 연결이 끊어졌습니다. 자동으로 다시 연결하는 중입니다. Streaming Chat Ranker를 껐다면 다시 켜 주세요."),
+                "Streaming Chat Ranker와 연결이 끊겼어요. 다시 붙는 중입니다. Streaming Chat Ranker를 껐다면 다시 켜 주세요."),
             HubLinkStatus.Declined => (
                 BadBrush,
-                "연동이 허용되지 않았습니다",
+                "연동 허용을 받지 못했어요",
                 "Streaming Chat Ranker에서 요청이 거절되었거나 시간이 지나 취소되었습니다. Streaming Chat Ranker가 켜져 있는지 확인하고 '다시 요청'을 누른 다음, 그쪽 창에서 허용을 눌러 주세요."),
-            _ => (IdleBrush, "연결 준비 중", "잠시 후 Streaming Chat Ranker를 찾기 시작합니다.")
+            _ => (IdleBrush, "연결 준비 중", "곧 Streaming Chat Ranker를 찾기 시작해요.")
         };
         LinkDot.Fill = brush;
         LinkSummary.Text = summary;
@@ -182,14 +191,14 @@ public partial class MainWindow : Window
             var killer = FirstNonEmpty(boss.DefeatedBy, boss.LastAttacker, "누군가");
             if (!state.BossEnabled)
             {
-                AttackText.Text = $"{killer}님이 처치했습니다. 보스전을 다시 켜면 다음 보스가 등장합니다.";
+                AttackText.Text = $"{killer}님이 잡았어요. 보스전을 다시 켜면 다음 보스가 나옵니다.";
             }
             else
             {
                 var seconds = (int)Math.Ceiling(boss.SecondsUntilNextStage);
                 AttackText.Text = seconds > 0
-                    ? $"{killer}님이 처치했습니다. 다음 보스까지 {seconds}초"
-                    : $"{killer}님이 처치했습니다. 다음 보스를 불러오는 중입니다.";
+                    ? $"{killer}님이 잡았어요. 다음 보스까지 {seconds}초"
+                    : $"{killer}님이 잡았어요. 다음 보스를 불러오는 중이에요.";
             }
         }
         else if (boss.LastAttackerCount > 0 || boss.LastAttackerNames.Count > 0 || boss.LastAttacker.Length > 0)
@@ -199,7 +208,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            AttackText.Text = "아직 이 보스를 공격한 시청자가 없습니다.";
+            AttackText.Text = "아직 이 보스를 때린 시청자가 없어요.";
         }
 
         var imageFile = boss.IsDefeated && boss.DefeatedImageFile.Length > 0
@@ -315,10 +324,10 @@ public partial class MainWindow : Window
                    $"예전 폴더는 그대로 있습니다. (원인: {note.Problem})";
         }
 
-        var text = "예전 버전(CHZZK Chat Ranker)의 보스전을 가져왔습니다. " +
+        var text = "예전 버전(CHZZK Chat Ranker)의 보스전을 가져왔어요. " +
                    $"스테이지 {note.StageCount:N0}개와 이미지 {note.ImageCount:N0}개를 옮겼고, " +
-                   $"STAGE {note.StageNumber:N0} ({note.BossName})부터 이어서 진행합니다. " +
-                   "예전 폴더는 지우지 않고 그대로 두었습니다.";
+                   $"STAGE {note.StageNumber:N0} ({note.BossName})부터 이어서 갑니다. " +
+                   "예전 폴더는 손대지 않고 그대로 뒀어요.";
         if (note.FailedImageCount > 0)
         {
             text += $" 이미지 {note.FailedImageCount:N0}개는 복사하지 못했습니다. '보스 스테이지' 화면에서 이미지를 다시 골라 주세요.";
@@ -339,9 +348,11 @@ public partial class MainWindow : Window
     {
         if (overlayProblem is not null)
         {
-            OverlayUrlBox.Text = "오버레이 서버를 시작하지 못했습니다";
+            OverlayUrlBox.Text = "오버레이 서버를 켜지 못했어요";
             OverlayCopyButton.IsEnabled = false;
             OverlayPreviewButton.IsEnabled = false;
+            StyleCopyButton.IsEnabled = false;
+            StylePreviewButton.IsEnabled = false;
             return;
         }
 
@@ -359,8 +370,9 @@ public partial class MainWindow : Window
         }
     }
 
+    // Both "주소 복사" buttons (boss battle page and overlay page) come here.
     private void OverlayCopy_Click(object sender, RoutedEventArgs e) =>
-        CopyWithFeedback(OverlayUrlBox.Text, OverlayCopyButton, "주소 복사");
+        CopyWithFeedback(OverlayUrlBox.Text, (Button)sender, "주소 복사");
 
     private void OverlayPreview_Click(object sender, RoutedEventArgs e) => OpenInBrowser(OverlayUrlBox.Text);
 
@@ -431,7 +443,7 @@ public partial class MainWindow : Window
         StageHealthBox.Text = stage.MaxHealth.ToString(CultureInfo.InvariantCulture);
         StageDamageBox.Text = stage.DamagePerChat.ToString(CultureInfo.InvariantCulture);
         var chats = (int)Math.Ceiling((double)stage.MaxHealth / stage.DamagePerChat);
-        StageSummary.Text = $"이 보스를 쓰러뜨리려면 집계된 채팅 {chats:N0}건이 필요합니다.";
+        StageSummary.Text = $"이 보스를 쓰러뜨리려면 집계된 채팅 {chats:N0}건이 필요해요.";
 
         ShowPreview(stage.IdleImageFile, IdlePreview, IdleEmpty, IdleFileText, IdleClearButton, "아이콘 표시");
         ShowPreview(stage.HitImageFile, HitPreview, HitEmpty, HitFileText, HitClearButton, "기본 이미지 사용");
@@ -549,7 +561,7 @@ public partial class MainWindow : Window
             RebuildStageList(null);
         }
 
-        ShowEditorError(errors.Count > 0 ? [.. errors, "잘못된 칸은 이전 값으로 되돌렸습니다."] : []);
+        ShowEditorError(errors.Count > 0 ? [.. errors, "잘못된 칸은 전에 있던 값으로 돌려놨어요."] : []);
     }
 
     private void ShowEditorError(IReadOnlyCollection<string> messages)
@@ -821,7 +833,7 @@ public partial class MainWindow : Window
 
         if (errors.Count > 0)
         {
-            errors.Add("잘못된 칸은 이전 값으로 되돌렸습니다.");
+            errors.Add("잘못된 칸은 전에 있던 값으로 돌려놨어요.");
             LoadSettingsIntoControls();
         }
 
@@ -890,7 +902,7 @@ public partial class MainWindow : Window
             // Shown as zero; opening the folder tells the rest.
         }
 
-        var text = $"보스 설정과 진행 상황은 이 컴퓨터의 아래 폴더에만 저장됩니다.\n{_host.DataDirectory}\n" +
+        var text = $"보스 설정과 진행 상황은 이 컴퓨터의 아래 폴더에만 있어요.\n{_host.DataDirectory}\n" +
                    $"boss.json (설정·진행 상황)  ·  boss-assets 폴더 (이미지 {imageCount:N0}개)";
         if (_host.Game.GetLegacyImportNote() is { Problem.Length: 0 } note)
         {
@@ -1009,6 +1021,8 @@ public partial class MainWindow : Window
 
         _closing = true;
         _refreshTimer.Stop();
+        // A slider that was just let go may still be waiting to be saved.
+        FlushStyleSave();
         Hide();
         try
         {
@@ -1044,16 +1058,21 @@ public partial class MainWindow : Window
         BossHit Viewer(int index) => new("sample:" + index % viewers.Length, viewers[index % viewers.Length]);
 
         // A made-up fight: the first boss already fell, the second is being worn down.
-        var start = DateTimeOffset.UtcNow.AddMinutes(-1);
+        void StartSampleFight()
+        {
+            var start = DateTimeOffset.UtcNow.AddMinutes(-1);
+            _host.Game.ResetBoss(start);
+            _host.Game.ApplyBatch(Enumerable.Range(0, 20).Select(Viewer).ToArray(), start);
+            _host.Game.GetState(start.AddSeconds(10));
+            _host.Game.ApplyBatch(Enumerable.Range(0, 11).Select(Viewer).ToArray(), start.AddSeconds(20));
+        }
+
         _host.Game.UpdateSettings(settings =>
         {
             settings.BossEnabled = true;
             settings.Stages = BossStageConfig.CreateDefaults();
-        }, start);
-        _host.Game.ResetBoss(start);
-        _host.Game.ApplyBatch(Enumerable.Range(0, 20).Select(Viewer).ToArray(), start);
-        _host.Game.GetState(start.AddSeconds(10));
-        _host.Game.ApplyBatch(Enumerable.Range(0, 11).Select(Viewer).ToArray(), start.AddSeconds(20));
+        });
+        StartSampleFight();
 
         ShowLink(HubLinkStatus.Connected);
         await CaptureAsync(NavBattle, Path.Combine(directory, "1-battle.png"));
@@ -1096,6 +1115,23 @@ public partial class MainWindow : Window
         await CaptureAsync(NavStages, Path.Combine(directory, "4-stages.png"));
         await CaptureAsync(NavSettings, Path.Combine(directory, "5-settings.png"));
         await CaptureAsync(NavBattle, Path.Combine(directory, "6-battle-with-image.png"));
+
+        // The overlay page: first as it comes, then with a ready-made look and every part switched on.
+        StartSampleFight();
+        _style = new BossOverlayStyle();
+        ChangeStyle(_ => { }, keepTheme: true);
+        await CaptureAsync(NavOverlay, Path.Combine(directory, "7-overlay.png"));
+
+        var neon = BossOverlayPreset.All.First(preset => preset.Id == "neon");
+        ChangeStyle(
+            style =>
+            {
+                style.ApplyPreset(neon);
+                style.ShowName = true;
+                style.ShowStage = true;
+            },
+            keepTheme: true);
+        await CaptureAsync(NavOverlay, Path.Combine(directory, "8-overlay-neon.png"));
     }
 
     private static void SaveSampleBossPicture(string path)

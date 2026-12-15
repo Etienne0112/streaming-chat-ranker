@@ -64,7 +64,7 @@ public abstract class ChatSourceBase : IChatSource
     {
     }
 
-    protected virtual string StoppedDetail => "연결을 시작하면 채팅을 집계합니다.";
+    protected virtual string StoppedDetail => "켜면 채팅을 세기 시작해요.";
 
     private async Task RunLoopAsync(string target, CancellationToken cancellationToken)
     {
@@ -77,7 +77,7 @@ public abstract class ChatSourceBase : IChatSource
                 failures = 0;
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    RaiseStatus(ConnectionState.Reconnecting, "재연결 중", "채팅 연결이 끝나서 다시 연결합니다.");
+                    RaiseStatus(ConnectionState.Reconnecting, "재연결 중", "채팅 연결이 끊겨서 다시 붙는 중이에요.");
                     await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -97,7 +97,7 @@ public abstract class ChatSourceBase : IChatSource
                 RaiseStatus(
                     ConnectionState.Reconnecting,
                     "재연결 중",
-                    $"{ToFriendlyError(exception)} {delaySeconds}초 후 다시 시도합니다.");
+                    $"{ToFriendlyError(exception)} {delaySeconds}초 뒤에 다시 해 볼게요.");
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(delaySeconds), cancellationToken).ConfigureAwait(false);
@@ -200,9 +200,9 @@ public abstract class ChatSourceBase : IChatSource
 
     protected virtual string ToFriendlyError(Exception exception) => exception switch
     {
-        HttpRequestException => $"{PlatformInfo.DisplayName(Platform)} 서버 응답을 받지 못했습니다.",
-        WebSocketException => "채팅 서버 연결이 끊겼습니다.",
-        TaskCanceledException or TimeoutException => "서버 응답이 너무 늦습니다.",
+        HttpRequestException => $"{PlatformInfo.DisplayName(Platform)} 서버에서 답이 없어요.",
+        WebSocketException => "채팅 서버 연결이 끊겼어요.",
+        TaskCanceledException or TimeoutException => "서버 응답이 너무 늦어요.",
         _ => exception.Message
     };
 

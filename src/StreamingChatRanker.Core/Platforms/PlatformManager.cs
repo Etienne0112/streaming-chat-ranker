@@ -132,7 +132,7 @@ public sealed class PlatformManager : IAsyncDisposable
             {
                 StreamPlatform.Chzzk => new ChzzkOfficialSource(_api, _tokens),
                 StreamPlatform.Twitch => new TwitchEventSubSource(_api, _tokens),
-                _ => throw new InvalidOperationException("이 플랫폼은 공식 연결을 지원하지 않습니다.")
+                _ => throw new InvalidOperationException("이 플랫폼은 공식 연결이 안 돼요.")
             };
         }
 
@@ -183,7 +183,7 @@ public sealed class PlatformManager : IAsyncDisposable
     }
 
     private static ConnectionStatus Stopped(StreamPlatform platform, ConnectionMode mode) =>
-        new(platform, mode, ConnectionState.Stopped, "연결 안 함", "연결을 시작하면 채팅을 집계합니다.");
+        new(platform, mode, ConnectionState.Stopped, "연결 안 함", "켜면 채팅을 세기 시작해요.");
 
     public async ValueTask DisposeAsync()
     {

@@ -31,6 +31,9 @@ public sealed class BossGame : IAsyncDisposable
     private CancellationTokenSource? _pendingSave;
     private bool _disposed;
 
+    // Starts at the clock so an overlay left open in OBS notices a restart of this app as a change too.
+    private long _styleRevision = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
     public BossGame(string dataDirectory, DateTimeOffset? now = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataDirectory);
@@ -77,6 +80,53 @@ public sealed class BossGame : IAsyncDisposable
         lock (_gate)
         {
             return CloneSettings(_document.Settings);
+        }
+    }
+
+    /// <summary>Goes up on every settings change. The overlay page asks for the look again when it moves.</summary>
+    public long StyleRevision
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _styleRevision;
+            }
+        }
+    }
+
+    public BossOverlayStyle GetOverlayStyle()
+    {
+        lock (_gate)
+        {
+            return _document.Settings.OverlayStyle.Clone();
+        }
+    }
+
+    /// <summary>The JSON served at /api/style: the saved look and the revision it belongs to.</summary>
+    public object GetOverlayStyleResponse()
+    {
+        lock (_gate)
+        {
+            return _document.Settings.OverlayStyle.ToResponse(_styleRevision);
+        }
+    }
+
+    /// <summary>
+    /// Replaces only the look of the overlay. Unlike <see cref="SaveSettings"/> this never touches the
+    /// fight, so it is safe to call while chats are being applied.
+    /// </summary>
+    public void SaveOverlayStyle(BossOverlayStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        var copy = style.Clone();
+        copy.Normalize();
+        lock (_gate)
+        {
+            _document.Settings.OverlayStyle = copy;
+            _styleRevision++;
+            _document.Revision++;
+            ScheduleSaveLocked();
         }
     }
 
@@ -155,18 +205,25 @@ public sealed class BossGame : IAsyncDisposable
                 NormalizePause(_document, time);
             }
 
+            _styleRevision++;
             _document.Revision++;
             ScheduleSaveLocked();
         }
     }
 
-    /// <summary>Reads the settings, lets the caller change them, and saves the result.</summary>
+    /// <summary>
+    /// Reads the settings, lets the caller change them, and saves the result. Nothing else can save in
+    /// between, so a change made at the same moment elsewhere (the overlay's look, say) is not lost.
+    /// </summary>
     public void UpdateSettings(Action<BossSettings> change, DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(change);
-        var settings = GetSettings();
-        change(settings);
-        SaveSettings(settings, now);
+        lock (_gate)
+        {
+            var settings = CloneSettings(_document.Settings);
+            change(settings);
+            SaveSettings(settings, now);
+        }
     }
 
     /// <summary>
@@ -362,7 +419,7 @@ public sealed class BossGame : IAsyncDisposable
             progress.Cycle,
             settings.Stages.FindIndex(item => item.Id == stage.Id) + 1,
             settings.Stages.Count);
-        return new BossState(_document.Revision, settings.BossEnabled, settings.BatchUpdateSeconds, boss);
+        return new BossState(_document.Revision, settings.BossEnabled, settings.BatchUpdateSeconds, boss, _styleRevision);
     }
 
     private bool AdvanceIfDueLocked(DateTimeOffset now)
@@ -564,6 +621,10 @@ public sealed class BossGame : IAsyncDisposable
         settings.Stages = normalizedStages.Count > 0
             ? normalizedStages
             : BossStageConfig.CreateDefaults();
+
+        // A file written before the overlay could be styled has no style at all.
+        settings.OverlayStyle ??= new BossOverlayStyle();
+        settings.OverlayStyle.Normalize();
         return settings;
     }
 
@@ -576,7 +637,8 @@ public sealed class BossGame : IAsyncDisposable
         BatchUpdateSeconds = settings.BatchUpdateSeconds,
         HitAnimationMilliseconds = settings.HitAnimationMilliseconds,
         NextStageDelaySeconds = settings.NextStageDelaySeconds,
-        Stages = (settings.Stages ?? []).Where(stage => stage is not null).Select(stage => stage.Clone()).ToList()
+        Stages = (settings.Stages ?? []).Where(stage => stage is not null).Select(stage => stage.Clone()).ToList(),
+        OverlayStyle = (settings.OverlayStyle ?? new BossOverlayStyle()).Clone()
     };
 
     private void ScheduleSaveLocked()

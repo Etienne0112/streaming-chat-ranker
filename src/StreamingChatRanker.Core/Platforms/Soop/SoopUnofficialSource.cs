@@ -77,7 +77,7 @@ public sealed partial class SoopUnofficialSource : ChatSourceBase
 
     protected override async Task ConnectOnceAsync(string streamerId, CancellationToken cancellationToken)
     {
-        RaiseStatus(ConnectionState.Connecting, "방송 확인 중", "SOOP 방송 정보를 불러오고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "방송 확인 중", "SOOP 방송 정보를 불러오는 중이에요.");
 
         SoopLiveInfo live;
         while (true)
@@ -86,7 +86,7 @@ public sealed partial class SoopUnofficialSource : ChatSourceBase
             if (info.NeedsLogin)
             {
                 throw new InvalidOperationException(
-                    "로그인이 필요한 방송(19세·비밀번호)은 비공식 연결로 읽을 수 없습니다.");
+                    "로그인해야 보이는 방송(19세·비밀번호)은 비공식 연결로 못 읽어요.");
             }
 
             if (info.IsLive)
@@ -98,7 +98,7 @@ public sealed partial class SoopUnofficialSource : ChatSourceBase
             RaiseStatus(
                 ConnectionState.WaitingForLive,
                 "방송 대기 중",
-                "방송이 시작되면 자동으로 채팅에 연결합니다.");
+                "방송이 시작되면 알아서 채팅에 붙어요.");
             await Task.Delay(TimeSpan.FromSeconds(15), cancellationToken).ConfigureAwait(false);
         }
 
@@ -107,7 +107,7 @@ public sealed partial class SoopUnofficialSource : ChatSourceBase
             ChannelName = live.StreamerName;
         }
 
-        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "실시간 채팅 서버에 연결하고 있습니다.");
+        RaiseStatus(ConnectionState.Connecting, "채팅 연결 중", "채팅 서버에 연결하는 중이에요.");
         using var socket = new ClientWebSocket();
         socket.Options.AddSubProtocol("chat");
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -147,7 +147,7 @@ public sealed partial class SoopUnofficialSource : ChatSourceBase
                     }
                     else if (service == SoopChatProtocol.ServiceJoin)
                     {
-                        RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "새 채팅을 바로 반영합니다.");
+                        RaiseStatus(ConnectionState.Connected, "실시간 집계 중", "채팅이 오는 대로 세고 있어요.");
                     }
                     else if (service == SoopChatProtocol.ServiceChat &&
                              SoopChatProtocol.TryParseChat(packet, streamerId, out var chat))

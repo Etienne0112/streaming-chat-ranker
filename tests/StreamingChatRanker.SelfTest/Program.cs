@@ -38,6 +38,7 @@ try
     await PipelineTestsAsync();
     LegacyImportTests();
     UpdateTests();
+    OverlayStyleTests();
     await HostTestsAsync();
 }
 finally
@@ -345,6 +346,50 @@ void UpdateTests()
     Check(UpdateService.TryParseVersion("v2.0.0-beta.1", out var parsed) && parsed == new Version(2, 0, 0), "버전 태그 파싱");
 }
 
+void OverlayStyleTests()
+{
+    Check(OverlayStyle.NormalizeColor("fff", "#000000") == "#FFFFFF", "색: 세 글자 표기");
+    Check(OverlayStyle.NormalizeColor(" #5eead4 ", "#000000") == "#5EEAD4", "색: 소문자와 공백");
+    Check(OverlayStyle.NormalizeColor("red; } body { display:none", "#123456") == "#123456", "색: 색이 아닌 글자는 버림");
+    Check(OverlayStyle.CleanFontFamily("맑은 고딕\"; } * { color: red") == "맑은 고딕  *  color: red", "글꼴 이름에서 CSS 기호 제거");
+
+    var style = new OverlayStyle
+    {
+        AccentColor = "nope",
+        BackgroundOpacity = 400,
+        Scale = 5,
+        Width = 99_999,
+        CornerRadius = -3,
+        Title = new string('가', 100),
+        CustomCss = new string('x', OverlayStyle.MaximumCustomCssLength + 50)
+    };
+    style.Normalize();
+    Check(style is { AccentColor: "#5EEAD4", BackgroundOpacity: 100, Scale: 50, Width: 1000, CornerRadius: 0 },
+        "오버레이 모양: 범위를 벗어난 값 보정");
+    Check(style.Title.Length == 40 && style.CustomCss.Length == OverlayStyle.MaximumCustomCssLength,
+        "오버레이 모양: 긴 제목과 CSS 자르기");
+
+    style.Title = "수다왕";
+    style.CustomCss = ".name { color: gold; }";
+    style.ApplyPreset(OverlayPreset.All.First(preset => preset.Id == "clear"));
+    Check(style is { Theme: "clear", BackgroundOpacity: 0, TextShadow: true, Title: "수다왕" } &&
+          style.CustomCss.Length > 0, "오버레이 바탕 모양 적용 (제목과 CSS는 유지)");
+    Check(OverlayPreset.All.Select(preset => preset.Id).Distinct().Count() == OverlayPreset.All.Count &&
+          OverlayPreset.All.All(preset =>
+              OverlayStyle.TryParseColor(preset.AccentColor, out _, out _, out _) &&
+              OverlayStyle.TryParseColor(preset.TextColor, out _, out _, out _) &&
+              OverlayStyle.TryParseColor(preset.BackgroundColor, out _, out _, out _)),
+        "오버레이 바탕 모양 목록");
+
+    // Settings written before the style existed still load, and a copy does not share the style.
+    var settings = JsonSerializer.Deserialize<AppSettings>("{\"OverlayTop\":7,\"OverlayStyle\":null}")!;
+    settings.Normalize();
+    Check(settings.OverlayStyle is { Theme: "glass", Scale: 100 }, "예전 설정 파일에 기본 모양 채우기");
+    var copy = settings.Clone();
+    copy.OverlayStyle.Scale = 150;
+    Check(settings.OverlayStyle.Scale == 100, "설정 복사본은 모양을 따로 가짐");
+}
+
 async Task HostTestsAsync()
 {
     var directory = Path.Combine(root, "host");
@@ -356,6 +401,29 @@ async Task HostTestsAsync()
     Check(await http.GetStringAsync("health") == "ok", "로컬 서버 응답");
     var overlay = await http.GetStringAsync("overlay/ranking?period=week&top=3");
     Check(overlay.Contains("Streaming Chat Ranker", StringComparison.Ordinal), "랭킹 오버레이 제공");
+
+    // The overlay asks for the style again whenever styleRevision moves.
+    var styleBefore = JsonDocument.Parse(await http.GetStringAsync("api/ranking")).RootElement.GetProperty("styleRevision").GetInt64();
+    host.Store.UpdateSettings(settings =>
+    {
+        settings.OverlayStyle.AccentColor = "#ff8800";
+        settings.OverlayStyle.Title = "수다왕";
+        settings.OverlayStyle.ShowFooter = false;
+        settings.OverlayStyle.CustomCss = ".name { color: gold; }";
+    });
+    var styleAfter = JsonDocument.Parse(await http.GetStringAsync("api/ranking")).RootElement.GetProperty("styleRevision").GetInt64();
+    var served = JsonDocument.Parse(await http.GetStringAsync("api/overlay/style")).RootElement;
+    Check(styleAfter > styleBefore && served.GetProperty("revision").GetInt64() == styleAfter, "오버레이 모양을 바꾸면 번호가 올라감");
+    Check(served.GetProperty("accent").GetString() == "#FF8800" &&
+          served.GetProperty("title").GetString() == "수다왕" &&
+          !served.GetProperty("showFooter").GetBoolean() &&
+          served.GetProperty("css").GetString() == ".name { color: gold; }" &&
+          served.GetProperty("scale").GetInt32() == 100, "오버레이 모양 제공");
+    await using (var reopened = new RankingStore(directory))
+    {
+        Check(reopened.GetSettings().OverlayStyle is { AccentColor: "#FF8800", Title: "수다왕", ShowFooter: false },
+            "오버레이 모양 저장");
+    }
     Check((await http.GetAsync("nope")).StatusCode == System.Net.HttpStatusCode.NotFound, "없는 주소는 404");
 
     using (var noRedirect = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }))
