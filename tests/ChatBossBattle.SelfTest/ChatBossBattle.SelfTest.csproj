@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ChatBossBattle.SelfTest</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The game is compiled from source, exactly as the app compiles it (no WPF needed). -->
+    <Compile Include="..\..\src\ChatBossBattle\Game\*.cs" Link="Game\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\StreamingChatRanker.Core\Client\HubClient.cs" Link="Shared\HubClient.cs" />
+    <Compile Include="..\..\src\StreamingChatRanker.Core\Net\LocalHttpServer.cs" Link="Shared\LocalHttpServer.cs" />
+    <EmbeddedResource Include="..\..\src\ChatBossBattle\Overlay\overlay.html"
+                      LogicalName="ChatBossBattle.Overlay.overlay.html" Link="Overlay\overlay.html" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Only for the end-to-end test, which runs a real hub in this process. The alias keeps the
+      library's own copies of HubClient and LocalHttpServer apart from the linked source files.
+    -->
+    <ProjectReference Include="..\..\src\StreamingChatRanker.Core\StreamingChatRanker.Core.csproj" Aliases="core" />
+  </ItemGroup>
+</Project>
