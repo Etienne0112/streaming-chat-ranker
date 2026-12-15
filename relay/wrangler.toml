@@ -1,0 +1,11 @@
+name = "streaming-chat-ranker-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# The client ID is public (it also appears in the login address). Fill it in after
+# registering the application in the CHZZK developer center.
+[vars]
+CHZZK_CLIENT_ID = ""
+
+# The client secret is NOT written here. Set it yourself with:
+#   npx wrangler secret put CHZZK_CLIENT_SECRET

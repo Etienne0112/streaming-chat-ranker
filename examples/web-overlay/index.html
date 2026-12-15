@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>채팅 표시 예제 · Streaming Chat Ranker</title>
+  <style>
+    html, body { margin: 0; background: transparent; }
+    body {
+      padding: 18px;
+      color: #fff;
+      font-family: Pretendard, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+    }
+    #status { color: #9aa4b2; font-size: 13px; margin-bottom: 10px; }
+    #chats { display: grid; gap: 8px; max-width: 460px; }
+    .chat {
+      padding: 9px 13px;
+      border-radius: 12px;
+      background: rgba(12, 15, 20, .86);
+      border: 1px solid rgba(255, 255, 255, .1);
+      animation: enter .25s ease both;
+    }
+    .who { font-weight: 800; font-size: 13px; }
+    .platform { color: #5eead4; font-size: 11px; margin-left: 6px; }
+    .text { margin-top: 3px; font-size: 15px; overflow-wrap: anywhere; }
+    @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+  </style>
+</head>
+<body>
+  <div id="status">Streaming Chat Ranker를 찾는 중…</div>
+  <div id="chats"></div>
+
+  <script>
+    // Shows the latest counted chats. Open this file in a browser or add it to OBS as a browser source.
+    // Protocol reference: docs/integration-guide.md
+    const APP = { name: 'Web Chat Overlay', developer: 'example', description: '최근 채팅을 보여 주는 예제 페이지' };
+    const TOKEN_KEY = 'streaming-chat-ranker-token';
+    const MAX_CHATS = 6;
+    const firstPort = Number(new URLSearchParams(location.search).get('port')) || 17891;
+    const statusLine = document.querySelector('#status');
+    const chats = document.querySelector('#chats');
+    const platformNames = { chzzk: '치지직', soop: 'SOOP', twitch: '트위치', youtube: '유튜브' };
+
+    function showChat(chat) {
+      const row = document.createElement('div');
+      row.className = 'chat';
+      const who = document.createElement('div');
+      who.className = 'who';
+      who.textContent = chat.nickname;   // textContent: chat is never inserted as HTML
+      const platform = document.createElement('span');
+      platform.className = 'platform';
+      platform.textContent = platformNames[chat.platform] || chat.platform;
+      who.append(platform);
+      const text = document.createElement('div');
+      text.className = 'text';
+      text.textContent = chat.text;
+      row.append(who, text);
+      chats.append(row);
+      while (chats.children.length > MAX_CHATS) chats.firstChild.remove();
+    }
+
+    function connect(port) {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/hub`);
+      const waiting = new Map();
+      let nextId = 0;
+      let opened = false;
+      let askAgain = true;
+
+      const request = (type, fields = {}) => new Promise((resolve, reject) => {
+        const id = String(++nextId);
+        waiting.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, type, ...fields }));
+      });
+
+      socket.addEventListener('open', async () => {
+        opened = true;
+        try {
+          let signedIn = false;
+          const saved = localStorage.getItem(TOKEN_KEY);
+          if (saved) {
+            try {
+              await request('auth', { token: saved });
+              signedIn = true;
+            } catch (error) {
+              if (error.code !== 'unauthorized') throw error;
+              localStorage.removeItem(TOKEN_KEY);
+            }
+          }
+          if (!signedIn) {
+            statusLine.textContent = 'Streaming Chat Ranker 창에서 연동을 허용해 주세요.';
+            const approved = await request('auth.request', { app: APP });
+            localStorage.setItem(TOKEN_KEY, approved.token);
+          }
+          await request('subscribe', { events: ['chat'] });
+          statusLine.textContent = '';
+        } catch (error) {
+          statusLine.textContent = `연결하지 못했습니다: ${error.message || ''}`;
+          // After a refusal, wait for the page to be reloaded instead of asking again.
+          askAgain = error.code !== 'denied';
+          socket.close();
+        }
+      });
+
+      socket.addEventListener('message', event => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'result') {
+          const pending = waiting.get(message.id);
+          waiting.delete(message.id);
+          if (pending) message.ok ? pending.resolve(message.data) : pending.reject(message.error);
+        } else if (message.type === 'event' && message.event === 'chat' && message.data.counted) {
+          showChat(message.data);
+        }
+      });
+
+      socket.addEventListener('close', () => {
+        for (const pending of waiting.values()) pending.reject({ code: 'closed', message: '연결이 끊어졌습니다.' });
+        waiting.clear();
+        if (!askAgain) return;
+        if (opened) statusLine.textContent = '연결이 끊어졌습니다. 다시 연결합니다…';
+        // Not found on this port: try the next one, wrapping after ten.
+        const next = opened ? port : (port + 1 - firstPort) % 10 + firstPort;
+        setTimeout(() => connect(next), opened || next === firstPort ? 3000 : 100);
+      });
+    }
+
+    connect(firstPort);
+  </script>
+</body>
+</html>
